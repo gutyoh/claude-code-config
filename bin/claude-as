@@ -42,6 +42,9 @@
 # organizations (a personal plan and a team): add /<organization>, /<plan> or
 # /<organization id>, as in `claude-as me@example.com/team`. A home's path
 # (`claude-as ~/.claude-work`) names it directly.
+# A home holding .oauth-token (a `claude setup-token` token, mode 0600) runs on
+# that token, named by what follows ~/.claude-: a setup token carries no email.
+# It has no Remote Control and no claude.ai connectors, which need a login.
 # With CLAUDE_AS set, a first argument that is a claude option runs as it.
 # A session resumed by id runs as the account it last ran as, which
 # hooks/session-account.sh records; naming another account asks first.
@@ -131,6 +134,17 @@ account_file() {
     fi
 }
 
+# A home that runs on a setup token rather than a login of its own.
+token_home() { [[ $1 != "${HOME}/.claude" && -s $1/.oauth-token ]]; }
+
+# The token goes in after DROPPED is cleared, read from the file each start so a
+# new token reaches the next session without editing anything else.
+use_token() {
+    token_home "$1" || return 0
+    CLAUDE_CODE_OAUTH_TOKEN=$(tr -d '[:space:]' <"$1/.oauth-token")
+    export CLAUDE_CODE_OAUTH_TOKEN
+}
+
 # Every home, the shared one first. Another tool's ~/.claude-something is
 # not a home: a home has an account file.
 # A reader may stop at the home it wants. Started with SIGPIPE ignored, as
@@ -160,7 +174,9 @@ accounts() {
     local home file
     while IFS= read -r home; do
         file=$(account_file "${home}")
-        if [[ -r ${file} ]]; then
+        if token_home "${home}"; then
+            printf '%s\037%s\037\037token\037\n' "${home}" "$(lower "${home##*/.claude-}")" 2>/dev/null || return 0
+        elif [[ -r ${file} ]]; then
             jq -r --arg h "${home}" '.oauthAccount // {} | [$h, .emailAddress // "",
                 .organizationName // "",
                 ((.organizationType // "" | sub("^claude_"; ""))
@@ -495,9 +511,11 @@ host_alias() {
 
 # Whether a session started in <home> here connects Remote Control on its
 # own, as Claude Code decides it: managed settings win, a project's own
-# settings may only turn it off, the user's turn it on.
+# settings may only turn it off, the user's turn it on. A setup token cannot
+# connect it at all.
 remote_control_on() {
     local home=$1 on="" file value
+    token_home "${home}" && return 1
     value=$(jq -r '.remoteControlAtStartup' "${home}/settings.json" 2>/dev/null || true)
     [[ ${value} == true ]] && on=1
     for file in .claude/settings.json .claude/settings.local.json; do
@@ -666,6 +684,7 @@ in_home() {
     local home=$1 name
     shift
     for name in ${DROPPED} ${PANE_VARS}; do unset "${name}"; done
+    use_token "${home}"
     if [[ ${home} == "${HOME}/.claude" ]]; then
         env -u CLAUDE_CONFIG_DIR "${claude_bin}" "$@"
     else
@@ -703,6 +722,7 @@ run_in() {
     [[ ! -d ${home} ]] || link_shared "${home}" >/dev/null 2>&1 || true
     accept_code_mode "${home}" >/dev/null 2>&1 || true
     for name in ${DROPPED}; do unset "${name}"; done
+    use_token "${home}"
     unset CLAUDE_AS_CONFIRMED
     if [[ ${home} == "${HOME}/.claude" ]]; then
         exec env -u CLAUDE_CONFIG_DIR "${claude_bin}" "$@"
