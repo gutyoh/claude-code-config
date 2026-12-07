@@ -862,6 +862,9 @@ owned_accounts() {
     owned "${SID}" acct-work Acme-id
     run "$SCRIPT" --moved --resume "${SID}"
     [ "$status" -eq 1 ]
+    # Off its owner, but never moved there by name: Claude Code should ask.
+    CLAUDE_CONFIG_DIR="${HOME}/.claude-home" run "$SCRIPT" --moved --resume "${SID}"
+    [ "$status" -eq 1 ]
     run "$SCRIPT" me@home.example -r "${SID}"
     run "$SCRIPT" --moved --resume "${SID}"
     [ "$status" -eq 0 ]
@@ -876,6 +879,11 @@ owned_accounts() {
     CLAUDE_CONFIG_DIR="${HOME}/.claude-home/" run "$SCRIPT" --moved --resume "${SID}"
     [ "$status" -eq 0 ]
     run "$SCRIPT" --moved -p hi
+    [ "$status" -eq 1 ]
+    # A third login was never chosen: the choice names the login, not any move.
+    linked_home "${HOME}/.claude-third" me@third.example claude_max Third
+    login "${HOME}/.claude-third" acct-third
+    CLAUDE_CONFIG_DIR="${HOME}/.claude-third" run "$SCRIPT" --moved --resume "${SID}"
     [ "$status" -eq 1 ]
 }
 
@@ -934,6 +942,8 @@ owned_accounts() {
     two_accounts
     STUB_VERSION=2.1.335 run "$SCRIPT" --check
     [[ ${output} == *"FAIL  Claude Code 2.1.335 stops a session moved to another account"*"2.1.337 or later"* ]]
+    STUB_VERSION=2.1.336 run "$SCRIPT" --check
+    [[ ${output} == *"FAIL  Claude Code 2.1.336 stops a session moved"* ]]
     STUB_VERSION=2.1.337 run "$SCRIPT" --check
     [[ ${output} != *"stops a session moved"* ]]
     STUB_VERSION=2.1.332 run "$SCRIPT" --check
