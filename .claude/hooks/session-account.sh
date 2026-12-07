@@ -45,19 +45,26 @@ ids_of() {
         | "\(.accountUuid)\t\(.organizationUuid)"' "${file}" 2>/dev/null
 }
 
-# The email of the login <ids> names, from any home signed in with it.
-email_of_ids() {
+# The organization name <home> is signed in to.
+org_of() {
+    local file="$1/.claude.json"
+    [[ $1 == "${HOME}/.claude" ]] && file="${HOME}/.claude.json"
+    jq -r '.oauthAccount.organizationName // empty' "${file}" 2>/dev/null
+}
+
+# The home signed in to the login <ids> names, if any home still is.
+home_of_ids() {
     local h
     [[ -n $1 ]] || return 0
     for h in "${HOME}/.claude" "${HOME}"/.claude-*; do
         [[ -d ${h} && ! -L ${h} && $(ids_of "${h}") == "$1" ]] || continue
-        email_of "${h}"
+        printf '%s\n' "${h}"
         return 0
     done
 }
 
 main() {
-    local input id source home last was now ids rec base msg=""
+    local input id source home last was now ids rec prev base msg="" org=""
     command -v jq >/dev/null 2>&1 || return 0
     input=$(cat) || return 0
     id=$(jq -r '.session_id // empty' <<<"${input}" 2>/dev/null) || return 0
@@ -67,8 +74,10 @@ main() {
     home=${home%/}
 
     rec=""
+    # The newest start: claude-as's own "chosen" lines say where it was sent,
+    # not where it ran.
     [[ -r ${LEDGER} ]] && rec=$(awk -F'\t' -v OFS='\t' -v id="${id}" \
-        '$1 == id { h = $2; a = $4; o = $5 } END { if (h != "") print h, a, o }' "${LEDGER}")
+        '$1 == id && $6 != "chosen" { h = $2; a = $4; o = $5 } END { if (h != "") print h, a, o }' "${LEDGER}")
     ids=$(ids_of "${home}")
     [[ -n ${ids} ]] || ids=$'\t'
     mkdir -p "${LEDGER%/*}" 2>/dev/null || return 0
@@ -90,17 +99,28 @@ main() {
     fi
     if [[ ${source} == resume && -n ${rec} ]]; then
         last=${rec%%$'\t'*}
+        prev=${rec#*$'\t'}
         was=""
-        if [[ ${rec#*$'\t'} != $'\t' ]]; then
-            was=$(email_of_ids "${rec#*$'\t'}")
-            # A login no home holds now, as after a /login replaced it.
-            [[ -n ${was} || ${rec#*$'\t'} == "${ids}" ]] || was="another account"
+        if [[ ${prev} != $'\t' ]]; then
+            # Ids, not emails: one email can sign in to two organizations.
+            if [[ ${prev} != "${ids}" ]]; then
+                last=$(home_of_ids "${prev}")
+                if [[ -z ${last} ]]; then
+                    # A login no home holds now, as after a /login replaced it.
+                    was="another account"
+                else
+                    was=$(email_of "${last}")
+                    org=$(org_of "${last}")
+                fi
+            fi
         elif [[ ${last} != "${home}" ]]; then
             was=$(email_of "${last}")
         fi
-        # Two homes signed in to one account are still that account.
         if [[ ${was} == "another account" && -n ${now} ]]; then
             msg="This session last ran as another account, no longer signed in here, and now runs as ${now}.${msg:+ }${msg}"
+        elif [[ -n ${org} && ${was} == "${now}" ]]; then
+            msg="This session last ran as ${now} in ${org} and now runs as ${now} in $(org_of "${home}").${msg:+ }${msg}"
+        # Two homes signed in to one account are still that account.
         elif [[ -n ${was} && -n ${now} && ${was} != "${now}" ]]; then
             msg="This session last ran as ${was} and now runs as ${now}. To go back: /exit, then claude-as ${was} -r ${id}${msg:+ }${msg}"
         fi

@@ -143,11 +143,14 @@ fish_config_dir() {
         claude --resume moved
         echo \"after=[\$CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG]\" >>\$CALL_LOG
         claude --resume owned
+        set -gx CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG 1
+        claude --resume inherited
     "
     [ "$status" -eq 0 ]
     grep -Fxq 'claude:dialog=1:--dangerously-skip-permissions --resume moved' "$log"
     grep -Fxq 'after=[]' "$log"
     grep -Fxq 'claude:dialog=unset:--dangerously-skip-permissions --resume owned' "$log"
+    grep -Fxq 'claude:dialog=unset:--dangerously-skip-permissions --resume inherited' "$log"
 }
 
 # bats test_tags=unit,fish
@@ -177,7 +180,7 @@ fish_config_dir() {
         claude --resume known
     "
     [ "$status" -eq 0 ]
-    [[ "$output" == *"claude: as the session last ran, in /h/.claude-b"* ]]
+    [[ "$output" == *"claude: as its account, in /h/.claude-b"* ]]
     grep -Fxq 'claude:dir=/h/.claude-b:--dangerously-skip-permissions --resume known' "$log"
     grep -Fxq 'after=[]' "$log"
     grep -Fxq 'claude:dir=unset:--dangerously-skip-permissions --resume other' "$log"

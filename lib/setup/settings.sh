@@ -683,13 +683,14 @@ configure_claude_shortcuts() {
 # own name in Remote Control (claude-as --rc-name). A subshell keeps the
 # variables out of the caller's shell.
 claude() (
+  unset CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG
   if [ -z "${CLAUDE_CONFIG_DIR:-}" ] && command -v claude-as >/dev/null 2>&1; then
     CLAUDE_CONFIG_DIR=$(claude-as --where "$@" 2>/dev/null) || {
       printf 'claude: claude-as --where failed; running as the default account\n' >&2
       CLAUDE_CONFIG_DIR=
     }
     if [ -n "${CLAUDE_CONFIG_DIR}" ]; then
-      printf 'claude: as the session last ran, in %s\n' "${CLAUDE_CONFIG_DIR}" >&2
+      printf 'claude: as its account, in %s\n' "${CLAUDE_CONFIG_DIR}" >&2
       export CLAUDE_CONFIG_DIR
     else
       unset CLAUDE_CONFIG_DIR
@@ -700,6 +701,8 @@ claude() (
   esac
   mode=$(__claude_launch_mode "$@")
   if command -v claude-as >/dev/null 2>&1; then
+    # Claude Code's account question stays off only for a session claude-as
+    # moved, and is decided here, never inherited.
     if claude-as --moved "$@" >/dev/null 2>&1; then
       export CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1
     fi
@@ -848,10 +851,10 @@ EOF
     # The routing lives in its own function, so a hand-written claude.fish,
     # which setup leaves alone, can call it too.
     _write_managed_fish "${functions_dir}/__claude_as_home.fish" "resume routing function" <<'EOF'
-function __claude_as_home --description 'The home a resumed session last ran in'
+function __claude_as_home --description 'The home a resumed session runs in'
     # Managed by claude-code-config setup.sh.
     # Prints the home `claude-as --where` names for these claude arguments, or
-    # nothing: a session not resumed, one that last ran in ~/.claude, or a
+    # nothing: a session not resumed, one that runs in ~/.claude, or a
     # CLAUDE_CONFIG_DIR already set. A claude function routes with:
     #   set -l home (__claude_as_home $argv)
     #   test -n "$home"; and set -lx CLAUDE_CONFIG_DIR $home
@@ -863,7 +866,7 @@ function __claude_as_home --description 'The home a resumed session last ran in'
         return 0
     end
     test -n "$home"; or return 0
-    printf 'claude: as the session last ran, in %s\n' $home >&2
+    printf 'claude: as its account, in %s\n' $home >&2
     printf '%s\n' $home
 end
 EOF
@@ -900,8 +903,11 @@ function claude --description 'Claude Code with proxy launcher defaults'
     set -l home (__claude_as_home $argv)
     # Outside any block: a variable set in one ends with it.
     test -n "$home"; and set -lx CLAUDE_CONFIG_DIR $home
+    # Claude Code's account question stays off only for a session claude-as
+    # moved (claude-as --moved), and is decided here, never inherited.
+    set -l dialog env -u CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG
     command -q claude-as; and command claude-as --moved $argv >/dev/null 2>&1
-    and set -lx CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG 1
+    and set dialog env CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1
 
     set -l rest $argv
     if contains -- "$argv[1]" -a --yolo --unsafe --bypass -adskp
@@ -920,7 +926,7 @@ function claude --description 'Claude Code with proxy launcher defaults'
     # Outside any block, as CLAUDE_CONFIG_DIR above.
     test -z "$CLAUDE_REMOTE_CONTROL_SESSION_NAME_PREFIX"; and test -n "$host_alias"
     and set -lx CLAUDE_REMOTE_CONTROL_SESSION_NAME_PREFIX claude-$host_alias
-    command claude $mode $rest
+    command $dialog claude $mode $rest
 end
 EOF
 
@@ -945,12 +951,14 @@ EOF
         && ! grep -qF '__claude_as_home' "${claude_fn}"; then
         echo "  ⚠ ${claude_fn} does not route a resume to its account:"
         echo "    \`claude --resume <id>\`, and herdr restoring a pane, run as ~/.claude"
-        echo "    whatever account the session last ran as. Add at the top of the"
+        echo "    whatever account the session belongs to. Add at the top of the"
         echo "    function, outside any if or switch:"
         echo "      set -l home (__claude_as_home \$argv)"
         echo "      test -n \"\$home\"; and set -lx CLAUDE_CONFIG_DIR \$home"
+        echo "      set -l dialog env -u CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG"
         echo "      command -q claude-as; and command claude-as --moved \$argv >/dev/null 2>&1"
-        echo "      and set -lx CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG 1"
+        echo "      and set dialog env CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1"
+        echo "    and run claude as: command \$dialog claude ..."
     fi
 
     echo ""

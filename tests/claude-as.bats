@@ -788,10 +788,10 @@ owned_accounts() {
     [[ ${output} == *"DIALOG=unset"* ]]
 }
 
-@test "naming another account than the owner continues past Claude Code's question and records it" {
+@test "an answered move to another account than the owner continues past Claude Code's question and records it" {
     owned_accounts
     owned "${SID}" acct-work Acme-id
-    run "$SCRIPT" me@home.example -r "${SID}"
+    CLAUDE_AS_CONFIRMED="${SID}" run "$SCRIPT" me@home.example -r "${SID}"
     [ "$status" -eq 0 ]
     [[ ${output} == *"session ${SID} runs as me@work.example"* ]]
     [[ ${output} == *"home=${HOME}/.claude-home args="* ]]
@@ -802,15 +802,16 @@ owned_accounts() {
 @test "a session moved by name stays there on a bare resume, until moved back" {
     owned_accounts
     owned "${SID}" acct-work Acme-id
-    run "$SCRIPT" me@home.example -r "${SID}"
+    CLAUDE_AS_CONFIRMED="${SID}" run "$SCRIPT" me@home.example -r "${SID}"
     run "$SCRIPT" -r "${SID}"
     [[ ${output} == *"home=${HOME}/.claude-home args="* ]]
     [[ ${output} == *"DIALOG=1"* ]]
-    # A newer start elsewhere (a plain claude in another home) does not undo it.
+    [[ ${output} == *"session ${SID} stays with me@home.example, where you moved it; claude-as me@work.example -r ${SID} moves it back"* ]]
+    # A start from before the ids cannot say where it ran, and changes nothing.
     ran "${SID}" "${HOME}/.claude"
     run "$SCRIPT" -r "${SID}"
     [[ ${output} == *"home=${HOME}/.claude-home args="* ]]
-    run "$SCRIPT" me@work.example -r "${SID}"
+    CLAUDE_AS_CONFIRMED="${SID}" run "$SCRIPT" me@work.example -r "${SID}"
     [[ ${output} == *"RAN set= home= args="* ]]
     [[ ${output} == *"DIALOG=unset"* ]]
     run "$SCRIPT" -r "${SID}"
@@ -865,7 +866,7 @@ owned_accounts() {
     # Off its owner, but never moved there by name: Claude Code should ask.
     CLAUDE_CONFIG_DIR="${HOME}/.claude-home" run "$SCRIPT" --moved --resume "${SID}"
     [ "$status" -eq 1 ]
-    run "$SCRIPT" me@home.example -r "${SID}"
+    CLAUDE_AS_CONFIRMED="${SID}" run "$SCRIPT" me@home.example -r "${SID}"
     run "$SCRIPT" --moved --resume "${SID}"
     [ "$status" -eq 0 ]
     [ -z "$output" ]
@@ -903,7 +904,7 @@ owned_accounts() {
     owned_accounts
     owned "${SID}" acct-work Acme-id
     ran "${SID}" "${HOME}/.claude"
-    run "$SCRIPT" me@home.example --resume "claude-20260101T0900Z-btree-page-splits-3f2a9c1e"
+    CLAUDE_AS_CONFIRMED="${SID}" run "$SCRIPT" me@home.example --resume "claude-20260101T0900Z-btree-page-splits-3f2a9c1e"
     [[ ${output} == *"DIALOG=1"* ]]
     [ "$(tail -n 1 "${XDG_STATE_HOME}/claude-as/sessions" | cut -f1,6)" = "${SID}"$'\t'chosen ]
 }
@@ -958,6 +959,109 @@ owned_accounts() {
     [[ ${output} == *"continuing it as me@home.example"* ]]
     [[ ${output} == *"DIALOG=1"* ]]
     [[ ${output} == *"CONFIRMED=unset"* ]]
+}
+
+@test "without a terminal, a move continues this once: nothing recorded, Claude Code still asks" {
+    owned_accounts
+    owned "${SID}" acct-work Acme-id
+    run "$SCRIPT" me@home.example -r "${SID}"
+    [[ ${output} == *"continuing it as me@home.example this once"* ]]
+    [[ ${output} == *"DIALOG=unset"* ]]
+    [ ! -e "${XDG_STATE_HOME}/claude-as/sessions" ]
+}
+
+@test "the switch is never inherited: each launch decides it" {
+    owned_accounts
+    owned "${SID}" acct-work Acme-id
+    CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1 run "$SCRIPT" -r "${SID}"
+    [[ ${output} == *"RAN set= home= args="* ]]
+    [[ ${output} == *"DIALOG=unset"* ]]
+    # Off its owner with no choice for it, as a plain claude left it.
+    ran_ids "${SID}" "${HOME}/.claude-home" "$(ids "${HOME}/.claude-home")"
+    CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1 run "$SCRIPT" '~/.claude-home' -r "${SID}"
+    [[ ${output} == *"DIALOG=unset"* ]]
+    CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1 run "$SCRIPT" me@home.example -p hi
+    [[ ${output} == *"DIALOG=unset"* ]]
+}
+
+@test "a fork as another account records no choice: the original stays where it was" {
+    owned_accounts
+    owned "${SID}" acct-work Acme-id
+    CLAUDE_AS_CONFIRMED="${SID}" run "$SCRIPT" me@home.example -r "${SID}" --fork-session
+    [[ ${output} == *"home=${HOME}/.claude-home args="* ]]
+    [[ ${output} == *"DIALOG=unset"* ]]
+    [ ! -e "${XDG_STATE_HOME}/claude-as/sessions" ]
+    run "$SCRIPT" -r "${SID}"
+    [[ ${output} == *"RAN set= home= args="* ]]
+}
+
+@test "a later start as another login takes a choice back; one as the chosen login keeps it" {
+    owned_accounts
+    owned "${SID}" acct-work Acme-id
+    CLAUDE_AS_CONFIRMED="${SID}" run "$SCRIPT" me@home.example -r "${SID}"
+    ran_ids "${SID}" "${HOME}/.claude-home" "$(ids "${HOME}/.claude-home")"
+    run "$SCRIPT" --where -r "${SID}"
+    [ "$output" = "${HOME}/.claude-home" ]
+    # A plain claude in the owner's home ran it there afterwards.
+    ran_ids "${SID}" "${HOME}/.claude" "$(ids "${HOME}/.claude")"
+    run "$SCRIPT" --where -r "${SID}"
+    [ -z "$output" ]
+    run "$SCRIPT" -r "${SID}"
+    [[ ${output} == *"RAN set= home= args="* ]]
+    [[ ${output} == *"DIALOG=unset"* ]]
+}
+
+@test "a kept choice is written again as it is used, so the record's trim keeps it" {
+    owned_accounts
+    owned "${SID}" acct-work Acme-id
+    CLAUDE_AS_CONFIRMED="${SID}" run "$SCRIPT" me@home.example -r "${SID}"
+    run "$SCRIPT" -r "${SID}"
+    [ "$(grep -c $'\tchosen$' "${XDG_STATE_HOME}/claude-as/sessions")" -eq 2 ]
+}
+
+@test "on a terminal, a move off an owner not signed in here asks, naming no command to go back" {
+    script -q /dev/null true >/dev/null 2>&1 || script --version 2>/dev/null | grep -q util-linux \
+        || skip "needs script(1) for a terminal"
+    owned_accounts
+    owned "${SID}" acct-elsewhere Else-id
+    ran_ids "${SID}" "${HOME}/.claude-home" "$(ids "${HOME}/.claude-home")"
+    run on_terminal n
+    [[ ${output} == *"session ${SID} runs as an account not signed in here"* ]]
+    [[ ${output} == *"Continue it as me@home.example? [y/N]"* ]]
+    [[ ${output} == *"not resumed"* && ${output} != *"as before:"* ]]
+    run on_terminal y
+    [[ ${output} == *"DIALOG=1"* ]]
+}
+
+@test "a misnamed home named by its path warns first and moves nothing without an answer" {
+    account "${HOME}/.claude" me@work.example claude_team Acme
+    login "${HOME}/.claude" acct-work
+    linked_home "${HOME}/.claude-me@work.example" me@home.example claude_max Personal
+    login "${HOME}/.claude-me@work.example" acct-home
+    owned "${SID}" acct-work Acme-id
+    run "$SCRIPT" '~/.claude-me@work.example' -r "${SID}"
+    [[ ${output} == "claude-as: warning: ~/.claude-me@work.example is signed in as me@home.example"* ]]
+    [ "$(grep -c 'warning:' <<<"${output}")" -eq 1 ]
+    [[ ${output} == *"session ${SID} runs as me@work.example"* ]]
+    [[ ${output} == *"DIALOG=unset"* ]]
+    [ ! -e "${XDG_STATE_HOME}/claude-as/sessions" ]
+}
+
+@test "an owner entry cut at the window's start, or quoted inside another entry, is not the owner" {
+    owned_accounts
+    local f="${HOME}/.claude/projects/-w/${SID}.jsonl" tail_part filler
+    owned "${SID}" acct-home Personal-id
+    # The window (the last 4000000 bytes) starts inside the only later entry.
+    tail_part='"type":"session-owner","accountUuid":"acct-work","organizationUuid":"Acme-id"}'
+    printf '{"pad":"%s",%s\n' "$(head -c 300 /dev/zero | tr '\0' p)" "${tail_part}" >>"${f}"
+    filler=$((4000000 - ${#tail_part} - 1 - 6))
+    { head -c $((filler - 1)) /dev/zero | tr '\0' x; printf '\n'; } >>"${f}"
+    run "$SCRIPT" -r "${SID}"
+    [[ ${output} == *"home=${HOME}/.claude-home args="* ]]
+    # A nested one is another entry's content.
+    printf '{"type":"user","toolUseResult":{"type":"session-owner","accountUuid":"acct-work","organizationUuid":"Acme-id"}}\n' >>"${f}"
+    run "$SCRIPT" -r "${SID}"
+    [[ ${output} == *"home=${HOME}/.claude-home args="* ]]
 }
 
 @test "started with SIGPIPE ignored, as from herdr or Claude Code, it prints no pipe errors" {
@@ -1489,6 +1593,33 @@ move_setup() {
     STUB_MOVED_HOME="${HOME}/.claude" run "$SCRIPT" --move me@home.example
     [ "$status" -eq 1 ]
     [[ ${output} == *"came back, but its record says me@work.example, not me@home.example"* ]]
+}
+
+@test "--move checks where the session started, not the choice its own resume recorded" {
+    move_setup
+    login "${HOME}/.claude" acct-work
+    login "${HOME}/.claude-home" acct-home
+    owned "${SID}" acct-work Acme-id
+    ran_ids "${SID}" "${HOME}/.claude" "$(ids "${HOME}/.claude")"
+    pane w1:p1 idle "${SID}"
+    STUB_MOVED_HOME="${HOME}/.claude" run "$SCRIPT" --move me@home.example
+    [ "$status" -eq 1 ]
+    grep -q $'\tchosen$' "${XDG_STATE_HOME}/claude-as/sessions"
+    [[ ${output} == *"came back, but its record says me@work.example, not me@home.example"* ]]
+}
+
+@test "--move moves a session running elsewhere than an older choice for it" {
+    move_setup
+    login "${HOME}/.claude" acct-work
+    login "${HOME}/.claude-home" acct-home
+    owned "${SID}" acct-work Acme-id
+    printf '%s\t%s\t1792000000\tacct-home\tPersonal-id\tchosen\n' "${SID}" "${HOME}/.claude-home" \
+        >>"${XDG_STATE_HOME}/claude-as/sessions"
+    # It started since in the owner's home: it runs there, whatever was chosen.
+    printf '%s\t%s\t1792000001\n' "${SID}" "${HOME}/.claude" >>"${XDG_STATE_HOME}/claude-as/sessions"
+    pane w1:p1 idle "${SID}"
+    run "$SCRIPT" --move me@home.example --dry-run
+    [[ ${output} != *"already runs as"* ]]
 }
 
 @test "--move started from an agent's pane runs on detached and moves that pane last" {

@@ -12,8 +12,11 @@ function claude --description 'Claude Code with proxy launcher defaults'
     set -l home (__claude_as_home $argv)
     # Outside any block: a variable set in one ends with it.
     test -n "$home"; and set -lx CLAUDE_CONFIG_DIR $home
+    # Claude Code's account question stays off only for a session claude-as
+    # moved (claude-as --moved), and is decided here, never inherited.
+    set -l dialog env -u CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG
     command -q claude-as; and command claude-as --moved $argv >/dev/null 2>&1
-    and set -lx CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG 1
+    and set dialog env CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1
 
     set -l rest $argv
     if contains -- "$argv[1]" -a --yolo --unsafe --bypass -adskp
@@ -32,5 +35,5 @@ function claude --description 'Claude Code with proxy launcher defaults'
     # Outside any block, as CLAUDE_CONFIG_DIR above.
     test -z "$CLAUDE_REMOTE_CONTROL_SESSION_NAME_PREFIX"; and test -n "$host_alias"
     and set -lx CLAUDE_REMOTE_CONTROL_SESSION_NAME_PREFIX claude-$host_alias
-    command claude $mode $rest
+    command $dialog claude $mode $rest
 end

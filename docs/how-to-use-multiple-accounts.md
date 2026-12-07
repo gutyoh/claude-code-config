@@ -108,30 +108,39 @@ claude --resume <session id>       # the same, through the claude shell function
 A session name made by [`session-name.sh`](hooks.md#session-names) works in
 place of the id. herdr resumes its panes after a restart with
 `claude --resume <id>`, so they come back as their own accounts too. A
-session whose transcript names no owner (one from before 2.1.333) resumes as
-the account of its newest start in the record
-([`session-account.sh`](hooks.md#session-accounts)), and one from before the
-record as the account whose prompt history holds it last. Accounts are told
-apart by their ids, never by a home's name: a `/login` inside a home changes
-its account and keeps its name, and `claude-as --check`, every launch in it
-and every session start there say so until `claude-as --tidy` renames it. The
-`claude` functions for bash, zsh, POSIX shells, fish and PowerShell all do this;
+session resumes as the first of:
+
+1. the account you last moved it to (next section), unless it has started as
+   another login since;
+2. the login that owns it, from its transcript;
+3. the login of its newest start in the record
+   ([`session-account.sh`](hooks.md#session-accounts)), or that start's home
+   for a record from before the ids;
+4. the account whose prompt history holds it last.
+
+Accounts are told apart by their ids, never by a home's name: a `/login`
+inside a home changes its account and keeps its name, and `claude-as
+--check`, every launch in it and every session start there say so until
+`claude-as --tidy` renames it. The `claude` functions for bash, zsh, POSIX shells, fish and PowerShell all do this;
 PowerShell's reads the record without `claude-as`, so it follows the home of
-the newest start and does not carry a moved session past Claude Code's
-question.
+the record's newest line, by path, and does not carry a moved session past
+Claude Code's question.
 `--continue` takes the folder's newest session, as Claude Code does. Set
 `CLAUDE_CONFIG_DIR` to choose the home yourself. When `claude-as --where`
 fails, the function says so and runs as `~/.claude`.
 
 A `claude.fish` you wrote yourself is left alone by `setup.sh`, which then
 prints the lines that route a resume. Add them at the top of the function,
-outside any `if` or `switch`:
+outside any `if` or `switch`, and start Claude Code with `command $dialog
+claude ...`, so the account question is decided for each session and never
+inherited from the one that opened the shell:
 
 ```fish
 set -l home (__claude_as_home $argv)
 test -n "$home"; and set -lx CLAUDE_CONFIG_DIR $home
+set -l dialog env -u CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG
 command -q claude-as; and command claude-as --moved $argv >/dev/null 2>&1
-and set -lx CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG 1
+and set dialog env CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1
 ```
 
 `setup.sh` installs `__claude_as_home` beside it, in
@@ -162,10 +171,14 @@ Continue it as other@example.com? [y/N]
 
 Once you agree (or `--move` does, below), `claude-as` records the choice: the
 session keeps running as that account on later resumes, through `claude-as -r`,
-`claude --resume` and herdr's restarts alike. Those launches set
-`CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1` (Claude Code 2.1.337 and later; `claude-as
---check` flags older ones), so Claude Code does not ask again about the move you
-answered. A plain `claude --resume` in another account's home, or a `/login`
+`claude --resume` and herdr's restarts alike, until it starts as another login.
+Those launches set `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1` (Claude Code 2.1.337 and
+later; `claude-as --check` flags older ones), so Claude Code does not ask again
+about the move you answered, and `claude-as -r` says the session stays where you
+moved it. Every launch decides that switch again: one inherited from a moved
+session's shell is dropped. Without a terminal to ask at, a move by name runs
+once and records nothing, and a `--fork-session` leaves the original where it
+was. A plain `claude --resume` in another account's home, or a `/login`
 inside a running session, still meets Claude Code's question: its "Copy to …"
 answer starts a new session under a new id, which nothing here tracks, so
 prefer "Exit" and `claude-as -r <id>`.

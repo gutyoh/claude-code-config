@@ -167,3 +167,21 @@ with_ids() {
     start resume "${HOME}/.claude-home"
     [[ $(jq -r .systemMessage <<<"$output") == "This session last ran as me@work.example and now runs as me@home.example."* ]]
 }
+
+@test "claude-as's chosen line between two starts does not hide the switch" {
+    with_ids "${HOME}/.claude" acct-work org-work
+    with_ids "${HOME}/.claude-home" acct-home org-home
+    start startup
+    printf '%s\t%s\t1792000000\tacct-home\torg-home\tchosen\n' "${SID}" "${HOME}/.claude-home" >>"${LEDGER}"
+    start resume "${HOME}/.claude-home"
+    [ "$status" -eq 0 ]
+    [[ $(jq -r .systemMessage <<<"$output") == "This session last ran as me@work.example and now runs as me@home.example."* ]]
+}
+
+@test "one email in two organizations is two accounts" {
+    jq -n '{oauthAccount: {emailAddress: "me@work.example", organizationName: "Acme", accountUuid: "acct-1", organizationUuid: "org-acme"}}' >"${HOME}/.claude.json"
+    jq -n '{oauthAccount: {emailAddress: "me@work.example", organizationName: "Beta", accountUuid: "acct-1", organizationUuid: "org-beta"}}' >"${HOME}/.claude-home/.claude.json"
+    start startup
+    start resume "${HOME}/.claude-home"
+    [ "$(jq -r .systemMessage <<<"$output")" = "This session last ran as me@work.example in Acme and now runs as me@work.example in Beta." ]
+}

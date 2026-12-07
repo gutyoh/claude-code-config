@@ -156,8 +156,10 @@ To go back: /exit, then claude-as you@work.example -r <id>
 In a home named after another account than its login (a `/login` inside it
 changed the login), it says that too, and that `claude-as --tidy` renames it.
 
-`claude-as -r <id>` and `claude --resume <id>` use the record for sessions whose
-transcript names no owner, also when herdr resumes its panes after a restart.
+`claude-as -r <id>` and `claude --resume <id>` read the record, together with the
+owner in the transcript, to pick the account, also when herdr resumes its panes
+after a restart ([order](how-to-use-multiple-accounts.md#resume-a-session-as-its-account)).
+claude-as adds its own "chosen" lines there; the notice compares starts only.
 Bad input never blocks a session, and the record keeps its newest 4000 lines
 past 1 MB.
 
