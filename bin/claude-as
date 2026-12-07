@@ -615,7 +615,14 @@ confirm_switch() {
         [[ ${answer} == [yY]* ]] || die "not resumed${back}"
         answered=1
     else
-        printf 'claude-as: continuing it as %s this once; with no terminal to ask at, nothing is recorded and Claude Code may ask\n' "${now}" >&2
+        # Its start there takes back an earlier move; Claude Code asks unless
+        # this is the owner's login.
+        owner=$(home_of "$(owner_of "${id}")")
+        if [[ -n ${owner} && $(name_of "${owner}") == "${now}" ]]; then
+            printf 'claude-as: continuing it as %s without asking: there is no terminal to ask at, and an earlier move of it no longer holds\n' "${now}" >&2
+        else
+            printf 'claude-as: continuing it as %s without asking: there is no terminal to ask at, nothing is recorded, and Claude Code may ask\n' "${now}" >&2
+        fi
     fi
 }
 

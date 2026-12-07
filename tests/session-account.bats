@@ -185,3 +185,19 @@ with_ids() {
     start resume "${HOME}/.claude-home"
     [ "$(jq -r .systemMessage <<<"$output")" = "This session last ran as me@work.example in Acme and now runs as me@work.example in Beta." ]
 }
+
+@test "the trim keeps a session's newest choice while it holds, and drops one taken back" {
+    local other=11111111-2222-4333-8444-555555555555 pad
+    mkdir -p "${LEDGER%/*}"
+    printf '%s\t%s\t1\tacct-home\torg-home\tchosen\n' "${SID}" "${HOME}/.claude-home" >"${LEDGER}"
+    printf '%s\t%s\t1\tacct-home\torg-home\tchosen\n' "${other}" "${HOME}/.claude-home" >>"${LEDGER}"
+    # The other session started as another login afterwards: its choice is gone.
+    printf '%s\t%s\t2\tacct-work\torg-work\tstart\n' "${other}" "${HOME}/.claude" >>"${LEDGER}"
+    pad=$(head -c 300 /dev/zero | tr '\0' p)
+    awk -v pad="${pad}" 'BEGIN { for (i = 0; i < 4500; i++) printf "f-%d\t/x\t3\t\t\tstart%s\n", i, pad }' >>"${LEDGER}"
+    start startup "${HOME}/.claude-home"
+    # The newest 4000 lines, and the one choice that still holds.
+    [ "$(wc -l <"${LEDGER}")" -eq 4001 ]
+    [ "$(head -n 1 "${LEDGER}" | cut -f1,6)" = "${SID}"$'\t'chosen ]
+    ! grep -q "^${other}"$'\t' "${LEDGER}" || false
+}

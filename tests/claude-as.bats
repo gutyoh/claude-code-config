@@ -967,9 +967,13 @@ owned_accounts() {
     owned_accounts
     owned "${SID}" acct-work Acme-id
     run "$SCRIPT" me@home.example -r "${SID}"
-    [[ ${output} == *"continuing it as me@home.example this once"* ]]
+    [[ ${output} == *"continuing it as me@home.example without asking: there is no terminal to ask at, nothing is recorded, and Claude Code may ask"* ]]
     [[ ${output} == *"DIALOG=unset"* ]]
     [ ! -e "${XDG_STATE_HOME}/claude-as/sessions" ]
+    # Back to its owner after a move: nothing to ask, the move no longer holds.
+    CLAUDE_AS_CONFIRMED="${SID}" run "$SCRIPT" me@home.example -r "${SID}"
+    run "$SCRIPT" me@work.example -r "${SID}"
+    [[ ${output} == *"continuing it as me@work.example without asking: there is no terminal to ask at, and an earlier move of it no longer holds"* ]]
 }
 
 @test "the switch is never inherited: each launch decides it" {

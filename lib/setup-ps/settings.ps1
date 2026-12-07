@@ -537,10 +537,15 @@ function claude {
         $env:CLAUDE_CONFIG_DIR = $configDir
     }
     if ($prefix) { $env:CLAUDE_REMOTE_CONTROL_SESSION_NAME_PREFIX = $prefix }
+    # Claude Code's account question is never inherited from the session that
+    # started this shell; this function cannot tell a session claude-as moved.
+    $dialog = $env:CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG
+    if ($null -ne $dialog) { Remove-Item Env:CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG }
     try { & $exe.Source $mode @rest }
     finally {
         if ($configDir) { Remove-Item Env:CLAUDE_CONFIG_DIR -ErrorAction SilentlyContinue }
         if ($prefix) { Remove-Item Env:CLAUDE_REMOTE_CONTROL_SESSION_NAME_PREFIX -ErrorAction SilentlyContinue }
+        if ($null -ne $dialog) { $env:CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG = $dialog }
     }
 }
 

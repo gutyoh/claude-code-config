@@ -118,15 +118,15 @@ session resumes as the first of:
    for a record from before the ids;
 4. the account whose prompt history holds it last.
 
-Accounts are told apart by their ids, never by a home's name: a `/login`
-inside a home changes its account and keeps its name, and `claude-as
---check`, every launch in it and every session start there say so until
-`claude-as --tidy` renames it. The `claude` functions for bash, zsh, POSIX shells, fish and PowerShell all do this;
-PowerShell's reads the record without `claude-as`, so it follows the home of
-the record's newest line, by path, and does not carry a moved session past
-Claude Code's question.
-`--continue` takes the folder's newest session, as Claude Code does. Set
-`CLAUDE_CONFIG_DIR` to choose the home yourself. When `claude-as --where`
+Accounts are told apart by their ids, never by a home's name: a `/login` inside
+a home changes its account and keeps its name, and `claude-as --check`, every
+launch in it and every session start there say so until `claude-as --tidy`
+renames it. The `claude` functions for bash, zsh, POSIX shells, fish and
+PowerShell all do this; PowerShell's reads the record without `claude-as`, so it
+follows the home of the record's newest line, by path, and does not carry a
+moved session past Claude Code's question (it drops an inherited switch, as the
+others do). `--continue` takes the folder's newest session, as Claude Code does.
+Set `CLAUDE_CONFIG_DIR` to choose the home yourself. When `claude-as --where`
 fails, the function says so and runs as `~/.claude`.
 
 A `claude.fish` you wrote yourself is left alone by `setup.sh`, which then
@@ -172,16 +172,18 @@ Continue it as other@example.com? [y/N]
 Once you agree (or `--move` does, below), `claude-as` records the choice: the
 session keeps running as that account on later resumes, through `claude-as -r`,
 `claude --resume` and herdr's restarts alike, until it starts as another login.
-Those launches set `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1` (Claude Code 2.1.337 and
-later; `claude-as --check` flags older ones), so Claude Code does not ask again
-about the move you answered, and `claude-as -r` says the session stays where you
-moved it. Every launch decides that switch again: one inherited from a moved
-session's shell is dropped. Without a terminal to ask at, a move by name runs
-once and records nothing, and a `--fork-session` leaves the original where it
-was. A plain `claude --resume` in another account's home, or a `/login`
-inside a running session, still meets Claude Code's question: its "Copy to …"
-answer starts a new session under a new id, which nothing here tracks, so
-prefer "Exit" and `claude-as -r <id>`.
+Those launches set `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1` (Claude Code 2.1.337
+and later; `claude-as --check` flags older ones), so Claude Code does not ask
+again about the move you answered, and `claude-as -r` says the session stays
+where you moved it. Every launch decides that switch again: one inherited from a
+moved session's shell is dropped, and so is one exported in a shell profile. To
+turn Claude Code's question off everywhere, set it in `~/.claude/settings.json`
+instead: `"env": {"CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG": "1"}`. Without a
+terminal to ask at, a move by name runs once and records nothing, and a
+`--fork-session` leaves the original where it was. A plain `claude --resume` in
+another account's home, or a `/login` inside a running session, still meets
+Claude Code's question: its "Copy to …" answer starts a new session under a new
+id, which nothing here tracks, so prefer "Exit" and `claude-as -r <id>`.
 
 Two emails that start alike are easy to mix up, and a shell's suggestion from
 history fills in the last one typed. Resumed inside Claude Code with `/resume`,

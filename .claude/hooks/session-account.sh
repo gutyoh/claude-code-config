@@ -82,8 +82,19 @@ main() {
     [[ -n ${ids} ]] || ids=$'\t'
     mkdir -p "${LEDGER%/*}" 2>/dev/null || return 0
     printf '%s\t%s\t%s\t%s\tstart\n' "${id}" "${home}" "$(date +%s)" "${ids}" >>"${LEDGER}" 2>/dev/null || return 0
+    # The trim keeps the newest lines, and each session's newest "chosen"
+    # line while no later start under another login took it back (as
+    # claude-as reads it): a move made months ago still holds.
     if (($(wc -c <"${LEDGER}") > LEDGER_MAX_BYTES)); then
-        tail -n "${LEDGER_KEEP_LINES}" "${LEDGER}" >"${LEDGER}.$$" && mv "${LEDGER}.$$" "${LEDGER}"
+        awk -F'\t' -v keep="${LEDGER_KEEP_LINES}" '
+            NR == FNR {
+                n = FNR
+                if ($6 == "chosen") { c[$1] = FNR; ci[$1] = $4 FS $5 }
+                else if (($1 in c) && $4 != "" && ($4 FS $5) != ci[$1]) delete c[$1]
+                next
+            }
+            FNR > n - keep || (($1 in c) && c[$1] == FNR)' "${LEDGER}" "${LEDGER}" >"${LEDGER}.$$" \
+            && mv "${LEDGER}.$$" "${LEDGER}"
     fi
 
     now=$(email_of "${home}")
