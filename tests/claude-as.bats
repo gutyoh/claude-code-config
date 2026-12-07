@@ -832,7 +832,9 @@ owned_accounts() {
 @test "a session with no owner moves by name without touching Claude Code's question" {
     owned_accounts
     ran "${SID}" "${HOME}/.claude"
-    run "$SCRIPT" me@home.example -r "${SID}"
+    # Answered, so only the missing owner keeps the switch off.
+    CLAUDE_AS_CONFIRMED="${SID}" run "$SCRIPT" me@home.example -r "${SID}"
+    [[ ${output} == *"continuing it as me@home.example"* ]]
     [[ ${output} == *"home=${HOME}/.claude-home args="* ]]
     [[ ${output} == *"DIALOG=unset"* ]]
 }
