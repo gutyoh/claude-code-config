@@ -4,13 +4,16 @@ function claude --description 'Claude Code with proxy launcher defaults'
     # Starts in bypass permissions unless the arguments name a mode
     # (__claude_launch_mode.fish); a first -a, --yolo, --unsafe, --bypass or
     # -adskp is dropped.
-    # A resumed session runs as the account it last ran as (__claude_as_home),
-    # also when herdr resumes it after a restart, and keeps its own name in
-    # Remote Control (claude-as --rc-name).
+    # A resumed session runs as its account (__claude_as_home), also when
+    # herdr resumes it after a restart; one claude-as moved to another account
+    # by name stays there past Claude Code's question (claude-as --moved). It
+    # keeps its own name in Remote Control (claude-as --rc-name).
 
     set -l home (__claude_as_home $argv)
     # Outside any block: a variable set in one ends with it.
     test -n "$home"; and set -lx CLAUDE_CONFIG_DIR $home
+    command -q claude-as; and command claude-as --moved $argv >/dev/null 2>&1
+    and set -lx CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG 1
 
     set -l rest $argv
     if contains -- "$argv[1]" -a --yolo --unsafe --bypass -adskp

@@ -949,6 +949,8 @@ EOF
         echo "    function, outside any if or switch:"
         echo "      set -l home (__claude_as_home \$argv)"
         echo "      test -n \"\$home\"; and set -lx CLAUDE_CONFIG_DIR \$home"
+        echo "      command -q claude-as; and command claude-as --moved \$argv >/dev/null 2>&1"
+        echo "      and set -lx CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG 1"
     fi
 
     echo ""
