@@ -106,3 +106,64 @@ start() {
 @test "the repo settings run it on every session start" {
     [ "$(jq -r '.hooks.SessionStart[] | select(.matcher == "") | .hooks[0].command' "${REPO_DIR}/.claude/settings.json")" = "~/.claude/hooks/session-account.sh" ]
 }
+
+# with_ids <home> <account id> <org id>: gives <home>'s login those ids.
+with_ids() {
+    local file="$1/.claude.json"
+    [[ $1 == "${HOME}/.claude" ]] && file="${HOME}/.claude.json"
+    jq --arg a "$2" --arg o "$3" '.oauthAccount.accountUuid = $a | .oauthAccount.organizationUuid = $o' \
+        "${file}" >"${file}.tmp" && mv "${file}.tmp" "${file}"
+}
+
+@test "a start records the login's ids and its kind; a home with none records empty ids" {
+    with_ids "${HOME}/.claude" acct-work org-work
+    start startup
+    [ "$(cut -f2,4,5,6 "${LEDGER}")" = "${HOME}/.claude"$'\t'acct-work$'\t'org-work$'\t'start ]
+    start startup "${HOME}/.claude-home"
+    [ "$(tail -n 1 "${LEDGER}" | awk -F'\t' '{ print NF "|" $4 $5 "|" $6 }')" = "6||start" ]
+}
+
+@test "a /login inside a home between two starts is a switch, though the path is the same" {
+    with_ids "${HOME}/.claude" acct-work org-work
+    with_ids "${HOME}/.claude-home" acct-home org-home
+    start startup
+    # ~/.claude now signed in as the other login.
+    jq -n '{oauthAccount: {emailAddress: "me@home.example", accountUuid: "acct-home", organizationUuid: "org-home"}}' \
+        >"${HOME}/.claude.json"
+    start resume
+    [ "$(jq -r .systemMessage <<<"$output")" = "This session last ran as another account, no longer signed in here, and now runs as me@home.example." ]
+    # With the old login still in another home, it is named.
+    jq -n '{oauthAccount: {emailAddress: "me@work.example", accountUuid: "acct-work", organizationUuid: "org-work"}}' \
+        >"${HOME}/.claude-home/.claude.json"
+    start startup "${HOME}/.claude-home"
+    start resume
+    [[ $(jq -r .systemMessage <<<"$output") == "This session last ran as me@work.example and now runs as me@home.example."* ]]
+}
+
+@test "a start in a home named after another login says so, alone or after a switch" {
+    mkdir -p "${HOME}/.claude-me@work.example"
+    jq -n '{oauthAccount: {emailAddress: "me@home.example"}}' >"${HOME}/.claude-me@work.example/.claude.json"
+    start startup "${HOME}/.claude-me@work.example"
+    [ "$(jq -r .systemMessage <<<"$output")" = "This home, ~/.claude-me@work.example, is signed in as me@home.example, not the account its name says (a /login inside it?): claude-as --tidy renames it." ]
+    start resume
+    start resume "${HOME}/.claude-me@work.example"
+    msg=$(jq -r .systemMessage <<<"$output")
+    [[ $msg == "This session last ran as me@work.example and now runs as me@home.example."*" This home, ~/.claude-me@work.example, is signed in"* ]]
+}
+
+@test "names a person chose, organization suffixes and any case are not misnamed" {
+    mkdir -p "${HOME}/.claude-Me@Home.example-personal" "${HOME}/.claude-work"
+    jq -n '{oauthAccount: {emailAddress: "me@home.example"}}' >"${HOME}/.claude-Me@Home.example-personal/.claude.json"
+    jq -n '{oauthAccount: {emailAddress: "me@home.example"}}' >"${HOME}/.claude-work/.claude.json"
+    start startup "${HOME}/.claude-Me@Home.example-personal"
+    [ -z "$output" ]
+    start startup "${HOME}/.claude-work"
+    [ -z "$output" ]
+}
+
+@test "lines from before the ids still compare by home" {
+    mkdir -p "${LEDGER%/*}"
+    printf '%s\t%s\t1792000000\n' "${SID}" "${HOME}/.claude" >"${LEDGER}"
+    start resume "${HOME}/.claude-home"
+    [[ $(jq -r .systemMessage <<<"$output") == "This session last ran as me@work.example and now runs as me@home.example."* ]]
+}

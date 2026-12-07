@@ -211,6 +211,21 @@ stub_proxy() {
 }
 
 # bats test_tags=integration,portability
+@test "claude answers Claude Code's account question only for a session claude-as moved" {
+    stub_bin claude 'printf "claude:dialog=%s:%s\n" "${CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG-unset}" "$*"'
+    stub_bin claude-as '[ "$1" = --moved ] && { [ "$3" = moved ]; exit; }; exit 0'
+    local p out
+    while read -r p; do
+        [[ -n "$p" ]] || continue
+        out="$("$p" -c ". '$PROFILE'; claude --resume moved; echo \"after=[\${CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG-unset}]\"" 2>&1)"
+        [[ "$out" == *"claude:dialog=1:--dangerously-skip-permissions --resume moved"* ]] || { echo "$p: $out"; false; }
+        [[ "$out" == *"after=[unset]"* ]] || { echo "$p leaked: $out"; false; }
+        out="$("$p" -c ". '$PROFILE'; claude --resume owned" 2>&1 | tail -1)"
+        [[ "$out" == "claude:dialog=unset:--dangerously-skip-permissions --resume owned" ]] || { echo "$p: $out"; false; }
+    done < <(available_shells)
+}
+
+# bats test_tags=integration,portability
 @test "claude keeps a resumed session's name in Remote Control under every installed shell" {
     stub_bin claude 'printf "claude:prefix=%s:" "${CLAUDE_REMOTE_CONTROL_SESSION_NAME_PREFIX-unset}"; for a in "$@"; do printf "[%s]" "$a"; done; echo'
     stub_bin claude-as 'case $1 in --rc-name) [ "$3" = known ] && echo "claude-dev-x 1" ;; --host-alias) echo dev ;; esac; exit 0'

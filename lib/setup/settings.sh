@@ -677,10 +677,11 @@ configure_claude_shortcuts() {
 # claude and clp start in bypass permissions (--dangerously-skip-permissions),
 # unless the arguments choose a permission mode themselves. -a, --yolo,
 # --unsafe, --bypass or -adskp first is accepted and changes nothing.
-# A resumed session runs as the account it last ran as (claude-as --where),
-# also when herdr resumes it after a restart, and keeps its own name in
-# Remote Control (claude-as --rc-name). A subshell keeps the variables out of
-# the caller's shell.
+# A resumed session runs as its account (claude-as --where), also when herdr
+# resumes it after a restart; one claude-as moved to another account by name
+# stays there past Claude Code's question (claude-as --moved). It keeps its
+# own name in Remote Control (claude-as --rc-name). A subshell keeps the
+# variables out of the caller's shell.
 claude() (
   if [ -z "${CLAUDE_CONFIG_DIR:-}" ] && command -v claude-as >/dev/null 2>&1; then
     CLAUDE_CONFIG_DIR=$(claude-as --where "$@" 2>/dev/null) || {
@@ -699,6 +700,9 @@ claude() (
   esac
   mode=$(__claude_launch_mode "$@")
   if command -v claude-as >/dev/null 2>&1; then
+    if claude-as --moved "$@" >/dev/null 2>&1; then
+      export CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1
+    fi
     # In front: an option after a `--` or a prompt would not be read as one.
     rc_name=$(claude-as --rc-name "$@" 2>/dev/null) || rc_name=
     if [ -n "${rc_name}" ]; then
@@ -888,13 +892,16 @@ function claude --description 'Claude Code with proxy launcher defaults'
     # Starts in bypass permissions unless the arguments name a mode
     # (__claude_launch_mode.fish); a first -a, --yolo, --unsafe, --bypass or
     # -adskp is dropped.
-    # A resumed session runs as the account it last ran as (__claude_as_home),
-    # also when herdr resumes it after a restart, and keeps its own name in
-    # Remote Control (claude-as --rc-name).
+    # A resumed session runs as its account (__claude_as_home), also when
+    # herdr resumes it after a restart; one claude-as moved to another account
+    # by name stays there past Claude Code's question (claude-as --moved). It
+    # keeps its own name in Remote Control (claude-as --rc-name).
 
     set -l home (__claude_as_home $argv)
     # Outside any block: a variable set in one ends with it.
     test -n "$home"; and set -lx CLAUDE_CONFIG_DIR $home
+    command -q claude-as; and command claude-as --moved $argv >/dev/null 2>&1
+    and set -lx CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG 1
 
     set -l rest $argv
     if contains -- "$argv[1]" -a --yolo --unsafe --bypass -adskp

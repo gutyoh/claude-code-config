@@ -143,19 +143,23 @@ the hook's earlier form gets the current one at its next prompt. Details and swi
 ## Session accounts
 
 With several accounts ([`claude-as`](how-to-use-multiple-accounts.md)), any
-account can resume any session, and Claude Code does not show that the account
-changed. This hook records the account (`CLAUDE_CONFIG_DIR`) each session starts
-in, in `~/.local/state/claude-as/sessions`. When a session resumes under another
-account, Claude Code shows:
+account can resume any session. This hook records the home
+(`CLAUDE_CONFIG_DIR`) and the login (account and organization ids) each session
+starts in, in `~/.local/state/claude-as/sessions`. When a session resumes under
+another account, Claude Code shows:
 
 ```text
 This session last ran as you@work.example and now runs as you@home.example.
 To go back: /exit, then claude-as you@work.example -r <id>
 ```
 
-`claude-as -r <id>` and `claude --resume <id>` read the record to resume as the
-same account, also when herdr resumes its panes after a restart. Bad input never
-blocks a session, and the record keeps its newest 4000 lines past 1 MB.
+In a home named after another account than its login (a `/login` inside it
+changed the login), it says that too, and that `claude-as --tidy` renames it.
+
+`claude-as -r <id>` and `claude --resume <id>` use the record for sessions whose
+transcript names no owner, also when herdr resumes its panes after a restart.
+Bad input never blocks a session, and the record keeps its newest 4000 lines
+past 1 MB.
 
 ## Remote Control titles
 
