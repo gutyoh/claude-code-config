@@ -508,9 +508,15 @@ last_home() {
     id=$(full_id "$1")
     [[ -n ${id} ]] || return 0
     found=$(home_of "$(choice_of "${id}")")
-    [[ -n ${found} ]] && { printf '%s\n' "${found}"; return 0; }
+    [[ -n ${found} ]] && {
+        printf '%s\n' "${found}"
+        return 0
+    }
     found=$(home_of "$(owner_of "${id}")")
-    [[ -n ${found} ]] && { printf '%s\n' "${found}"; return 0; }
+    [[ -n ${found} ]] && {
+        printf '%s\n' "${found}"
+        return 0
+    }
     if [[ -n $(recorded "${id}" start) ]]; then
         started_in "${id}"
         return 0
