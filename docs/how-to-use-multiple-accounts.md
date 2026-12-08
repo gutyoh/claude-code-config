@@ -42,6 +42,27 @@ private window, and run it again. A second organization of the same email gets
 Each account signs in once per machine. Never copy a credentials file between
 machines: Claude Code rotates the token, so both copies stop working.
 
+## Run an account on a setup token
+
+A token from [`claude setup-token`](https://code.claude.com/docs/en/authentication#generate-a-long-lived-token)
+lasts a year, never rotates, and needs no sign-in on the machine that uses it.
+A home that holds one in `.oauth-token` (mode `0600`) runs on it:
+
+```bash
+home=~/.claude-$(uuidgen | tr '[:upper:]' '[:lower:]')
+mkdir -m 700 "$home" && echo '{"hasCompletedOnboarding": true}' >"$home/.claude.json"
+(umask 077 && read -rs token && printf '%s\n' "$token" >"$home/.oauth-token")
+claude-as --list                       # the home's name is its account
+```
+
+A setup token carries no email, so the account is named by what follows
+`~/.claude-`. `claude-as` reads the file at every start and passes the token
+to Claude Code in `CLAUDE_CODE_OAUTH_TOKEN`, never on a command line, so a new
+token reaches the next session once the file is rewritten. Such a session has
+no Remote Control and no claude.ai connectors, which need a sign-in; `claude-as`
+leaves `--remote-control` out for it. A fleet tool can write the file from an
+encrypted store instead of a person pasting it.
+
 ## Use an account
 
 ```bash
