@@ -93,31 +93,54 @@ With `CLAUDE_AS` set it runs that account without asking.
 
 ## Resume a session as its account
 
-Each session is recorded with the account it last ran as
-([`session-account.sh`](hooks.md#session-accounts)), so a resume keeps it:
+A session belongs to the login that started it: Claude Code (2.1.333 and
+later) writes that login's account and organization ids into the transcript,
+and stops a session continued as any other login until someone answers.
+`claude-as` resumes a session as the account it belongs to, or as the one you
+last moved it to by name (next section), so nothing stops:
 
 ```bash
-claude-as -r <session id>          # as the account it last ran as
+claude-as -r <session id>          # as its account
 claude-as -c                       # this folder's newest session, the same way
 claude --resume <session id>       # the same, through the claude shell function
 ```
 
 A session name made by [`session-name.sh`](hooks.md#session-names) works in
 place of the id. herdr resumes its panes after a restart with
-`claude --resume <id>`, so they come back as their own accounts too. Sessions
-from before the record are found from each account's prompt history. The
-`claude` functions for bash, zsh, POSIX shells, fish and PowerShell all do this.
-`--continue` takes the folder's newest session, as Claude Code does. Set
-`CLAUDE_CONFIG_DIR` to choose the home yourself. When `claude-as --where`
+`claude --resume <id>`, so they come back as their own accounts too. A
+session resumes as the first of:
+
+1. the account you last moved it to (next section), unless it has started as
+   another login since;
+2. the login that owns it, from its transcript;
+3. the login of its newest start in the record
+   ([`session-account.sh`](hooks.md#session-accounts)), or that start's home
+   for a record from before the ids;
+4. the account whose prompt history holds it last.
+
+Accounts are told apart by their ids, never by a home's name: a `/login` inside
+a home changes its account and keeps its name, and `claude-as --check`, every
+launch in it and every session start there say so until `claude-as --tidy`
+renames it. The `claude` functions for bash, zsh, POSIX shells, fish and
+PowerShell all do this; PowerShell's reads the record without `claude-as`, so it
+follows the home of the record's newest line, by path, and does not carry a
+moved session past Claude Code's question (it drops an inherited switch, as the
+others do). `--continue` takes the folder's newest session, as Claude Code does.
+Set `CLAUDE_CONFIG_DIR` to choose the home yourself. When `claude-as --where`
 fails, the function says so and runs as `~/.claude`.
 
 A `claude.fish` you wrote yourself is left alone by `setup.sh`, which then
-prints the two lines that route a resume. Add them at the top of the
-function, outside any `if` or `switch`:
+prints the lines that route a resume. Add them at the top of the function,
+outside any `if` or `switch`, and start Claude Code with `command $dialog
+claude ...`, so the account question is decided for each session and never
+inherited from the one that opened the shell:
 
 ```fish
 set -l home (__claude_as_home $argv)
 test -n "$home"; and set -lx CLAUDE_CONFIG_DIR $home
+set -l dialog env -u CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG
+command -q claude-as; and command claude-as --moved $argv >/dev/null 2>&1
+and set dialog env CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1
 ```
 
 `setup.sh` installs `__claude_as_home` beside it, in
@@ -138,12 +161,29 @@ claude-as other@example.com --continue
 claude-as other@example.com -r <session id>
 ```
 
-Naming another account than a session last ran as asks first, on a terminal:
+Naming another account than the one a session runs as asks first, on a
+terminal:
 
 ```text
-claude-as: session <id> last ran as you@work.example
+claude-as: session <id> runs as you@work.example
 Continue it as other@example.com? [y/N]
 ```
+
+Once you agree (or `--move` does, below), `claude-as` records the choice: the
+session keeps running as that account on later resumes, through `claude-as -r`,
+`claude --resume` and herdr's restarts alike, until it starts as another login.
+Those launches set `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1` (Claude Code 2.1.337
+and later; `claude-as --check` flags older ones), so Claude Code does not ask
+again about the move you answered, and `claude-as -r` says the session stays
+where you moved it. Every launch decides that switch again: one inherited from a
+moved session's shell is dropped, and so is one exported in a shell profile. To
+turn Claude Code's question off everywhere, set it in `~/.claude/settings.json`
+instead: `"env": {"CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG": "1"}`. Without a
+terminal to ask at, a move by name runs once and records nothing, and a
+`--fork-session` leaves the original where it was. A plain `claude --resume` in
+another account's home, or a `/login` inside a running session, still meets
+Claude Code's question: its "Copy to …" answer starts a new session under a new
+id, which nothing here tracks, so prefer "Exit" and `claude-as -r <id>`.
 
 Two emails that start alike are easy to mix up, and a shell's suggestion from
 history fills in the last one typed. Resumed inside Claude Code with `/resume`,

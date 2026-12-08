@@ -1093,6 +1093,31 @@ Describe "Update-ClaudeShortcut" {
             }
         }
 
+        It "claude drops an inherited CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG for the launch, and puts it back" {
+            $dir = Join-Path $TestDrive "fake-claude-dialog"
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+            if (Test-WindowsHost) {
+                Write-Utf8Text -Path (Join-Path $dir "claude.cmd") -Content "@echo dialog=[%CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG%]`r`n"
+            }
+            else {
+                $fake = Join-Path $dir "claude"
+                Write-Utf8Text -Path $fake -Content "#!/bin/sh`necho `"dialog=[`${CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG-unset}]`"`n"
+                & chmod +x $fake
+            }
+            $saved = @{ PATH = $env:PATH; DIALOG = $env:CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG }
+            try {
+                $env:PATH = $dir + [System.IO.Path]::PathSeparator + $env:PATH
+                . ([scriptblock]::Create((Get-ClaudeShortcutBlock)))
+                $env:CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG = "1"
+                "$(claude -p hi 2>$null)" | Should -Not -BeLike "*dialog=``[1``]*"
+                $env:CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG | Should -Be "1"
+            }
+            finally {
+                $env:PATH = $saved.PATH
+                if ($null -ne $saved.DIALOG) { $env:CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG = $saved.DIALOG } else { Remove-Item Env:CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG -ErrorAction SilentlyContinue }
+            }
+        }
+
         It "claude keeps a resumed session's name in Remote Control, in front of the arguments" {
             $dir = Join-Path $TestDrive "fake-claude-rc"
             New-Item -ItemType Directory -Path $dir -Force | Out-Null

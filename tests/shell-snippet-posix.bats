@@ -198,7 +198,7 @@ stub_proxy() {
     while read -r p; do
         [[ -n "$p" ]] || continue
         out="$("$p" -c ". '$PROFILE'; claude --resume known; echo \"after=[\${CLAUDE_CONFIG_DIR-unset}]\"" 2>&1)"
-        [[ "$out" == *"claude: as the session last ran, in /h/.claude-b"* ]] || { echo "$p: $out"; false; }
+        [[ "$out" == *"claude: as its account, in /h/.claude-b"* ]] || { echo "$p: $out"; false; }
         [[ "$out" == *"claude:dir=/h/.claude-b:--dangerously-skip-permissions --resume known"* ]] || { echo "$p: $out"; false; }
         [[ "$out" == *"after=[unset]"* ]] || { echo "$p leaked: $out"; false; }
         out="$("$p" -c ". '$PROFILE'; claude -a --resume other" 2>&1)"
@@ -207,6 +207,24 @@ stub_proxy() {
         out="$(CLAUDE_CONFIG_DIR=/mine "$p" -c ". '$PROFILE'; claude --resume known" 2>&1)"
         [[ "$out" == "claude:dir=/mine:--dangerously-skip-permissions --resume known" ]] || { echo "$p: $out"; false; }
         ! grep -q '^asked --where' "$ASK_LOG" || { echo "$p asked claude-as despite CLAUDE_CONFIG_DIR"; false; }
+    done < <(available_shells)
+}
+
+# bats test_tags=integration,portability
+@test "claude answers Claude Code's account question only for a session claude-as moved" {
+    stub_bin claude 'printf "claude:dialog=%s:%s\n" "${CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG-unset}" "$*"'
+    stub_bin claude-as '[ "$1" = --moved ] && { [ "$3" = moved ]; exit; }; exit 0'
+    local p out
+    while read -r p; do
+        [[ -n "$p" ]] || continue
+        out="$("$p" -c ". '$PROFILE'; claude --resume moved; echo \"after=[\${CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG-unset}]\"" 2>&1)"
+        [[ "$out" == *"claude:dialog=1:--dangerously-skip-permissions --resume moved"* ]] || { echo "$p: $out"; false; }
+        [[ "$out" == *"after=[unset]"* ]] || { echo "$p leaked: $out"; false; }
+        out="$("$p" -c ". '$PROFILE'; claude --resume owned" 2>&1 | tail -1)"
+        [[ "$out" == "claude:dialog=unset:--dangerously-skip-permissions --resume owned" ]] || { echo "$p: $out"; false; }
+        # Inherited from a moved session's shell, it is dropped.
+        out="$(CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1 "$p" -c ". '$PROFILE'; claude --resume owned" 2>&1 | tail -1)"
+        [[ "$out" == "claude:dialog=unset:--dangerously-skip-permissions --resume owned" ]] || { echo "$p inherited: $out"; false; }
     done < <(available_shells)
 }
 

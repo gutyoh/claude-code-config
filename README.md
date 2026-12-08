@@ -104,12 +104,13 @@ reading any of them has seen.
 
 **Several accounts.** `claude-as` keeps more than one Claude account signed in
 and picks one per session; a session started on one continues on another. A
-resume keeps the account the session last ran as, and switching asks first.
+resume runs as the session's own account, or the one you last moved it to;
+switching asks first, and then Claude Code does not ask again.
 
 ```bash
 claude-as --add you@example.com          # once per account and machine
 claude-as you@example.com --continue
-claude-as -r <session id>                # as the account it last ran as
+claude-as -r <session id>                # as its account
 claude-as --move you@example.com         # every session in herdr, to that account
 ```
 

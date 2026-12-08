@@ -123,6 +123,37 @@ fish_config_dir() {
 # --- Generated fish actually parses -----------------------------------------
 
 # bats test_tags=unit,fish
+@test "generated fish claude function answers the account question only for a moved session" {
+    require_cmd fish
+    run bash -c "
+        REPO_DIR='$REPO_DIR'
+        CLAUDE_CONFIG_SHELL="$FISH_SHELL"
+        source '$SETTINGS_SH'
+        configure_proxy_path
+    "
+    [ "$status" -eq 0 ]
+    local log="${BATS_TEST_TMPDIR}/calls.log"
+    stub_bin claude 'printf "claude:dialog=%s:%s\n" "${CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG-unset}" "$*" >>"$CALL_LOG"'
+    stub_bin claude-as '[ "$1" = --moved ] && { [ "$3" = moved ]; exit; }; exit 0'
+    CALL_LOG="$log" run fish -c "
+        set -gx PATH '${STUB_DIR}' \$PATH
+        source '$(fish_config_dir)/functions/__claude_as_home.fish'
+        source '$(fish_config_dir)/functions/__claude_launch_mode.fish'
+        source '$(fish_config_dir)/functions/claude.fish'
+        claude --resume moved
+        echo \"after=[\$CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG]\" >>\$CALL_LOG
+        claude --resume owned
+        set -gx CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG 1
+        claude --resume inherited
+    "
+    [ "$status" -eq 0 ]
+    grep -Fxq 'claude:dialog=1:--dangerously-skip-permissions --resume moved' "$log"
+    grep -Fxq 'after=[]' "$log"
+    grep -Fxq 'claude:dialog=unset:--dangerously-skip-permissions --resume owned' "$log"
+    grep -Fxq 'claude:dialog=unset:--dangerously-skip-permissions --resume inherited' "$log"
+}
+
+# bats test_tags=unit,fish
 @test "generated fish claude function resumes a session as its last account" {
     require_cmd fish
     run bash -c "
@@ -149,7 +180,7 @@ fish_config_dir() {
         claude --resume known
     "
     [ "$status" -eq 0 ]
-    [[ "$output" == *"claude: as the session last ran, in /h/.claude-b"* ]]
+    [[ "$output" == *"claude: as its account, in /h/.claude-b"* ]]
     grep -Fxq 'claude:dir=/h/.claude-b:--dangerously-skip-permissions --resume known' "$log"
     grep -Fxq 'after=[]' "$log"
     grep -Fxq 'claude:dir=unset:--dangerously-skip-permissions --resume other' "$log"

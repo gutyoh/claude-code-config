@@ -19,10 +19,14 @@
 #                                     in bypass permissions (--dangerously-skip-permissions)
 #                                     unless the args choose a --permission-mode
 #   claude-as <email> --yolo [args]   the same; -a, --unsafe, --bypass and -adskp too
-#   claude-as -r <session id> [args]  resume a session as the account it last ran as
+#   claude-as -r <session id> [args]  resume a session as its account (see below)
 #   claude-as -c [args]               continue this folder's newest session the same way
 #   claude-as --where [claude args]   that account's home, when the args resume a
-#                                     session that last ran outside ~/.claude
+#                                     session that runs outside ~/.claude
+#   claude-as --moved [claude args]   exit 0 when the args resume a session that
+#                                     claude-as moved, by name, off the login that
+#                                     owns it: Claude Code's question about it is
+#                                     then answered (CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG)
 #   claude-as --rc-name [claude args] the name to pass to --remote-control when
 #                                     the args resume a session, so Remote
 #                                     Control shows the session's own name
@@ -43,8 +47,14 @@
 # /<organization id>, as in `claude-as me@example.com/team`. A home's path
 # (`claude-as ~/.claude-work`) names it directly.
 # With CLAUDE_AS set, a first argument that is a claude option runs as it.
-# A session resumed by id runs as the account it last ran as, which
-# hooks/session-account.sh records; naming another account asks first.
+# A session resumed by id runs as the account that owns it: the login that
+# started it, which Claude Code (2.1.333 on) records in its transcript and
+# asks about before continuing the session as anyone else. Naming another
+# account asks first, here; once you agree, that account keeps the session
+# (claude-as records the choice), and Claude Code's own question is turned
+# off for that run (CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG, 2.1.337 on).
+# Accounts are told apart by their account and organization ids, never by
+# a home's name or path: a /login inside a home changes who it is.
 # --add passes [args] to `claude auth login` (for example --sso). The login is
 # made in a staging folder: a browser signed in to another account, or a
 # sign-in left unfinished, leaves no home behind. A home is ~/.claude-<email>,
@@ -400,24 +410,85 @@ full_id() {
     fi
 }
 
-# The home session <id> last ran in, while it is still a home: from the
-# record hooks/session-account.sh keeps, else from the newest prompt each
-# home's own history.jsonl holds for it (sessions older than the record).
-last_home() {
-    local id last="" home stamp best=0
-    id=$(full_id "$1")
-    [[ -n ${id} ]] || return 0
-    [[ -r ${ledger} ]] && last=$(awk -F'\t' -v id="${id}" '$1 == id { h = $2 } END { print h }' "${ledger}")
-    if [[ -z ${last} ]]; then
-        while IFS= read -r home; do
-            stamp=$(grep -F "\"sessionId\":\"${id}\"" "${home}/history.jsonl" 2>/dev/null | tail -n 1 \
-                | grep -oE '"timestamp":[0-9]+' | grep -oE '[0-9]+$' || true)
-            if [[ -n ${stamp} ]] && ((stamp > best)); then
-                best=${stamp} last=${home}
-            fi
-        done < <(homes)
+# The ids Claude Code records for a login, tab-separated: account, then
+# organization. Nothing for a home that is not signed in.
+ids_of() {
+    jq -r '.oauthAccount // {} | select(.accountUuid and .organizationUuid)
+        | "\(.accountUuid)\t\(.organizationUuid)"' "$(account_file "$1")" 2>/dev/null || true
+}
+
+# The home signed in to the login <ids> names; the first in claude-as's list
+# when several are (the shared home, unless CLAUDE_AS_HOMES says otherwise).
+home_of() {
+    local home
+    [[ -n $1 ]] || return 0
+    while IFS= read -r home; do
+        if [[ $(ids_of "${home}") == "$1" ]]; then
+            printf '%s\n' "${home}"
+            return 0
+        fi
+    done < <(homes)
+}
+
+# The login that owns session <id>, as ids_of gives it: Claude Code writes a
+# session-owner entry for the login that started it, again as it goes on.
+# The file's end holds the newest; its start when the end has none. Each
+# candidate line is parsed: the window can cut one, and a transcript can
+# quote one. sed, not head: an early exit would leave a write error from the
+# side feeding it.
+owner_of() {
+    local file line
+    file=$(session_transcript "$1")
+    [[ -n ${file} ]] || return 0
+    line=$(tail -c 4000000 "${file}" | grep -F '"type":"session-owner"' | owner_entries | tail -n 1 || true)
+    [[ -n ${line} ]] || line=$(head -c 4000000 "${file}" | grep -F '"type":"session-owner"' | owner_entries | sed -n 1p || true)
+    printf '%s\n' "${line}"
+}
+
+# The account and organization ids of each whole session-owner entry read.
+owner_entries() {
+    jq -Rr 'fromjson? | select(type == "object" and .type == "session-owner" and .accountUuid and .organizationUuid)
+        | "\(.accountUuid)\t\(.organizationUuid)"' 2>/dev/null || true
+}
+
+# The record session-account.sh and claude-as keep, one line per start:
+# id, home, epoch seconds, account id, organization id, and "chosen" when
+# claude-as ran it as an account named for it (older lines stop after the
+# epoch). The newest line of <id> of that kind: home, account, organization.
+recorded() {
+    [[ -r ${ledger} ]] || return 0
+    awk -F'\t' -v OFS='\t' -v id="$1" -v kind="$2" '
+        $1 == id && (kind == "chosen" ? $6 == "chosen" : $6 != "chosen") { h = $2; a = $4; o = $5 }
+        END { if (h != "") print h, a, o }' "${ledger}"
+}
+
+# The login claude-as last ran session <id> as, after the person chose it,
+# while no later start ran the session as another login: every such run is
+# followed by a start under the same login, and a start elsewhere (a plain
+# claude in another home) means the person took it back. A start from before
+# the ids cannot say, and leaves the choice standing.
+choice_of() {
+    [[ -r ${ledger} ]] || return 0
+    awk -F'\t' -v OFS='\t' -v id="$1" '
+        $1 != id { next }
+        $6 == "chosen" { c = $4 OFS $5; next }
+        c != "" && $4 != "" && ($4 OFS $5) != c { c = "" }
+        END { if (c != "") print c }' "${ledger}"
+}
+
+# The home session <id> last started in: the login its newest start record
+# names, or that record's home when it holds no ids (written before them).
+# Nothing when that login is gone from this machine: its home may hold
+# another now.
+started_in() {
+    local rec last home
+    rec=$(recorded "$1" start)
+    [[ -n ${rec} ]] || return 0
+    if [[ ${rec#*$'\t'} != $'\t' ]]; then
+        home_of "${rec#*$'\t'}"
+        return 0
     fi
-    [[ -n ${last} ]] || return 0
+    last=${rec%%$'\t'*}
     # A home --tidy renamed while the session ran left a link in its place.
     [[ -L ${last} ]] && last=$(readlink "${last}")
     while IFS= read -r home; do
@@ -428,29 +499,136 @@ last_home() {
     done < <(homes)
 }
 
-# Resuming a session as another account than it last ran as. Both emails can
-# start alike, and the shell offers the last command typed, so ask first.
-confirm_switch() {
-    local home=$1 id last was now answer
+# The home session <id> resumes in, while it is still a home, first found of:
+# the account the person last chose for it (choice_of), the login that owns
+# it, where it last started (started_in), and the newest prompt in each
+# home's own history.jsonl.
+last_home() {
+    local id found last="" home stamp best=0
+    id=$(full_id "$1")
+    [[ -n ${id} ]] || return 0
+    found=$(home_of "$(choice_of "${id}")")
+    [[ -n ${found} ]] && {
+        printf '%s\n' "${found}"
+        return 0
+    }
+    found=$(home_of "$(owner_of "${id}")")
+    [[ -n ${found} ]] && {
+        printf '%s\n' "${found}"
+        return 0
+    }
+    if [[ -n $(recorded "${id}" start) ]]; then
+        started_in "${id}"
+        return 0
+    else
+        while IFS= read -r home; do
+            stamp=$(grep -F "\"sessionId\":\"${id}\"" "${home}/history.jsonl" 2>/dev/null | tail -n 1 \
+                | grep -oE '"timestamp":[0-9]+' | grep -oE '[0-9]+$' || true)
+            if [[ -n ${stamp} ]] && ((stamp > best)); then
+                best=${stamp} last=${home}
+            fi
+        done < <(homes)
+    fi
+    [[ -n ${last} ]] || return 0
+    while IFS= read -r home; do
+        if [[ ${home} == "${last}" ]]; then
+            printf '%s\n' "${home}"
+            return 0
+        fi
+    done < <(homes)
+}
+
+# Whether the arguments fork the session they resume: the fork is a new
+# session, owned by whoever runs it, and the original does not move.
+forks() {
+    local arg
+    for arg in "$@"; do
+        [[ ${arg} == --fork-session ]] && return 0
+    done
+    return 1
+}
+
+# Whether resuming these claude arguments in <home> continues the session as
+# another login than the one that owns it, which Claude Code asks about.
+continues_elsewhere() {
+    local home=$1 id owner mine
+    shift
+    forks "$@" && return 1
+    id=$(full_id "$(resumed_id "$@")")
+    [[ -n ${id} ]] || return 1
+    owner=$(owner_of "${id}")
+    mine=$(ids_of "${home}")
+    [[ -n ${owner} && -n ${mine} && ${owner} != "${mine}" ]]
+}
+
+# Whether the person's standing choice for the session these arguments
+# resume is <home>'s login (choice_of): an answer given before.
+kept_there() {
+    local home=$1 id choice
     shift
     id=$(full_id "$(resumed_id "$@")")
-    last=$(last_home "${id}")
-    [[ -n ${last} && ${last} != "${home}" ]] || return 0
-    was=$(name_of "${last}")
+    [[ -n ${id} ]] || return 1
+    choice=$(choice_of "${id}")
+    [[ -n ${choice} && ${choice} == "$(ids_of "${home}")" ]]
+}
+
+# Records that the session these arguments resume runs as <home>'s login by
+# the person's choice. A fork leaves the original where it was. A failed
+# write only loses the choice.
+record_choice() {
+    local home=$1 id ids
+    shift
+    forks "$@" && return 0
+    id=$(full_id "$(resumed_id "$@")")
+    ids=$(ids_of "${home}")
+    [[ -n ${id} && -n ${ids} ]] || return 0
+    mkdir -p "${ledger%/*}" 2>/dev/null \
+        && printf '%s\t%s\t%s\t%s\tchosen\n' "${id}" "${home}" "$(date +%s)" "${ids}" >>"${ledger}" 2>/dev/null \
+        || true
+}
+
+# Resuming a session as another account than the one it runs as (last_home),
+# or, when that is this one, than the login that owns it, with no standing
+# choice for this one: both emails can start alike, and the shell offers the
+# last command typed, so ask first. A yes, or --move's for its session, sets
+# answered. Without a terminal it continues this once, and records nothing.
+confirm_switch() {
+    local home=$1 id last was="" now answer owner back=""
+    shift
+    id=$(full_id "$(resumed_id "$@")")
+    [[ -n ${id} ]] || return 0
     now=$(name_of "${home}")
-    [[ -n ${was} && ${was} != "${now}" ]] || return 0
-    printf 'claude-as: session %s last ran as %s\n' "${id}" "${was}" >&2
+    last=$(last_home "${id}")
+    if [[ -n ${last} && ${last} != "${home}" && $(name_of "${last}") != "${now}" ]]; then
+        was=$(name_of "${last}")
+    elif continues_elsewhere "${home}" "$@" && ! kept_there "${home}" "$@"; then
+        owner=$(home_of "$(owner_of "${id}")")
+        [[ -z ${owner} ]] || was=$(name_of "${owner}")
+        was=${was:-an account not signed in here}
+    fi
+    [[ -n ${was} ]] || return 0
+    [[ ${was} == *@* ]] && back="; as before: claude-as ${was} -r ${id}"
+    printf 'claude-as: session %s runs as %s\n' "${id}" "${was}" >&2
     # --move asked already, for this one session.
     if [[ ${CLAUDE_AS_CONFIRMED:-} == "${id}" ]]; then
         printf 'claude-as: continuing it as %s\n' "${now}" >&2
+        answered=1
         return 0
     fi
     if [[ -t 0 && -t 2 ]]; then
         printf 'Continue it as %s? [y/N] ' "${now}" >&2
         read -r answer || answer=""
-        [[ ${answer} == [yY]* ]] || die "not resumed; as before: claude-as ${was} -r ${id}"
+        [[ ${answer} == [yY]* ]] || die "not resumed${back}"
+        answered=1
     else
-        printf 'claude-as: continuing it as %s\n' "${now}" >&2
+        # Its start there takes back an earlier move; Claude Code asks unless
+        # this is the owner's login.
+        owner=$(home_of "$(owner_of "${id}")")
+        if [[ -n ${owner} && $(name_of "${owner}") == "${now}" ]]; then
+            printf 'claude-as: continuing it as %s without asking: there is no terminal to ask at, and an earlier move of it no longer holds\n' "${now}" >&2
+        else
+            printf 'claude-as: continuing it as %s without asking: there is no terminal to ask at, nothing is recorded, and Claude Code may ask\n' "${now}" >&2
+        fi
     fi
 }
 
@@ -682,6 +860,20 @@ run_in() {
     case ${1:-} in
         -a | --yolo | --unsafe | --bypass | -adskp) shift ;;
     esac
+    warn_misnamed "${home}"
+    # Claude Code stops a session continued as another login than its owner
+    # until someone answers, and nobody does in a pane herdr restores. Turned
+    # off only for a move the person answered, now or before; never inherited
+    # from the session that started this one.
+    if continues_elsewhere "${home}" "$@" && { [[ -n ${answered} ]] || kept_there "${home}" "$@"; }; then
+        export CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1
+        [[ -n ${answered} ]] || stays_note "${home}" "$@"
+        # Written again while it is used: the record keeps only its newest lines.
+        record_choice "${home}" "$@"
+    else
+        unset CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG
+        [[ -z ${answered} ]] || record_choice "${home}" "$@"
+    fi
     mode=$(launch_mode "$@")
     # A session started in Code Mode resumes only with Code Mode on, even once
     # it is off for new sessions, and runs without Remote Control there.
@@ -893,6 +1085,36 @@ home_for() {
 # A name without an email (~/.claude-work) is the user's choice and stays;
 # one with an email is claude-as's, so it must be that login's own.
 chosen_name() { [[ ${1##*/} != *@* ]]; }
+
+# Says once that <home> is misnamed (below), before anything runs in it.
+warn_misnamed() {
+    [[ -z ${warned} ]] && misnamed "$1" || return 0
+    warned=1
+    printf 'claude-as: warning: %s is signed in as %s, not the account its name says (a /login inside it?); claude-as --tidy renames it\n' \
+        "$(short "$1")" "$(name_of "$1")" >&2
+}
+
+# The line that says a resume follows a standing choice, not the owner.
+stays_note() {
+    local home=$1 id owner
+    shift
+    id=$(full_id "$(resumed_id "$@")")
+    owner=$(home_of "$(owner_of "${id}")")
+    printf 'claude-as: session %s stays with %s, where you moved it%s\n' "${id}" "$(name_of "${home}")" \
+        "${owner:+; claude-as $(name_of "${owner}") -r ${id} moves it back}" >&2
+}
+
+# Whether <home> carries claude-as's name for another login than its own:
+# ~/.claude-<email>[-<organization>], after a /login inside it changed it.
+misnamed() {
+    local base email
+    [[ $1 != "${shared}" ]] && ! chosen_name "$1" || return 1
+    email=$(jq -r '.oauthAccount.emailAddress // empty' "$(account_file "$1")" 2>/dev/null || true)
+    [[ -n ${email} ]] || return 1
+    base=$(lower "${1##*/}")
+    base=${base#.claude-}
+    [[ ${base} != "$(lower "${email}")" && ${base} != "$(lower "${email}")"-* ]]
+}
 
 # The record of which home each session ran in follows a home that moved.
 retarget_ledger() {
@@ -1144,6 +1366,13 @@ check() {
             problems=$((problems + 1))
         fi
     fi
+    # 2.1.333 to 2.1.336 stop a session continued as another login until
+    # someone answers, with no way to answer for a pane herdr restores.
+    [[ -n ${version:-} ]] || version=$("${claude_bin}" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)
+    if at_least "${version:-0}" 2.1.333 && ! at_least "${version}" 2.1.337; then
+        printf 'FAIL  Claude Code %s stops a session moved to another account until someone answers; update to 2.1.337 or later\n' "${version}"
+        problems=$((problems + 1))
+    fi
     for managed in /etc/claude-code/managed-settings.json "/Library/Application Support/ClaudeCode/managed-settings.json"; do
         [[ -r ${managed} ]] && jq -e '.forceLoginOrgUUID // .forceLoginMethod' "${managed}" >/dev/null 2>&1 \
             && printf 'note: %s restricts logins; homes of other organizations may refuse to start\n' "${managed}"
@@ -1376,7 +1605,9 @@ move_pane() {
         printf '%s: %s left alone: it has no transcript to resume\n' "${pane}" "${id}"
         return 0
     fi
-    home=$(last_home "${id}")
+    # Where it runs now: its newest start, else where a resume would take it.
+    home=$(started_in "${id}")
+    [[ -n ${home} ]] || home=$(last_home "${id}")
     was=""
     [[ -z ${home} ]] || was=$(name_of "${home}")
     if [[ ${was} == "${move_who}" ]]; then
@@ -1469,9 +1700,10 @@ move_pane() {
         return 1
     fi
     recovered "${id}"
-    # The account comes from session-account.sh's record of this start.
+    # The account comes from session-account.sh's record of this start, not
+    # from the choice the resume command recorded before it ran.
     for ((i = 0; i < 15; i++)); do
-        home=$(last_home "${id}")
+        home=$(started_in "${id}")
         [[ -n ${home} && $(name_of "${home}") == "${move_who}" ]] && break
         sleep 2
     done
@@ -1562,6 +1794,11 @@ move() {
 
 command -v jq >/dev/null 2>&1 || die "needs jq"
 
+# answered: the person agreed to move the session to the named account
+# (confirm_switch). warned: the misnamed-home warning was given.
+answered=""
+warned=""
+
 case ${1:-} in
     -h | --help) usage ;;
     --list) list ;;
@@ -1594,6 +1831,15 @@ case ${1:-} in
     --host-alias)
         host_alias "${CLAUDE_CONFIG_DIR:-${shared}}"
         ;;
+    --moved)
+        shift
+        home=${CLAUDE_CONFIG_DIR:-}
+        [[ -n ${home} ]] || home=$(last_home "$(resumed_id "$@")")
+        home=${home:-${shared}}
+        home=${home%/}
+        if continues_elsewhere "${home}" "$@" && kept_there "${home}" "$@"; then exit 0; fi
+        exit 1
+        ;;
     --relink)
         while IFS= read -r home; do
             link_shared "${home}"
@@ -1620,13 +1866,14 @@ case ${1:-} in
         [[ -t 0 && -t 2 ]] || die "--pick needs a terminal to ask at; name the account instead: claude-as <email>" 2
         who=$(pick)
         home=$(resolve "${who}")
+        warn_misnamed "${home}"
         confirm_switch "${home}" "$@"
         run_in "${home}" "$@"
         ;;
     -*)
         home=$(last_home "$(resumed_id "$@")")
         if [[ -n ${home} ]]; then
-            printf 'claude-as: as it last ran: %s\n' "$(accounts_of "${home}")" >&2
+            printf 'claude-as: as its account: %s\n' "$(accounts_of "${home}")" >&2
         else
             [[ -n ${CLAUDE_AS:-} ]] || die "name the account first (claude-as <who> $1), or set CLAUDE_AS" 2
             home=$(resolve "${CLAUDE_AS}")
@@ -1636,6 +1883,7 @@ case ${1:-} in
     *)
         home=$(resolve "$1")
         shift
+        warn_misnamed "${home}"
         confirm_switch "${home}" "$@"
         [[ -t 2 ]] && printf 'claude-as: %s\n' "$(accounts_of "${home}")" >&2
         run_in "${home}" "$@"
