@@ -250,6 +250,8 @@ See `docs/fish/`:
 
 **Tide prompt looks broken** → install a Nerd Font (e.g. JetBrainsMono Nerd Font, MesloLGS NF).
 
+**`fish: Unknown command: …/Cellar/fish/<version>/bin/fish` after `brew upgrade`** → Tide before 6.2.1 keeps the versioned path that Homebrew deletes ([tide#627](https://github.com/IlanCosman/tide/issues/627)). Run `fisher update IlanCosman/tide@v6`, then `exec fish` in each shell that was already open.
+
 **`mise` activated twice** → harmless. The brew vendor autoload + `15-mise.fish` are both idempotent.
 
 **SSH/scripts failing** → some scripts assume bash/zsh. Use `bash -c '...'` or add a `#!/bin/bash` shebang.

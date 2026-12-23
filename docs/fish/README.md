@@ -135,7 +135,7 @@ Used by the configs above:
 - `zellij` `yazi` `lazygit` `lazydocker`
 - `hyperfine` `gping` `jaq` `jless` `xh` `sd` `just` `tealdeer` `tokei`
 - `fisher` (plugin manager, installed inside fish)
-- `tide` (prompt, installed via fisher)
+- `tide` 6.2.1+ (prompt, installed via fisher; older releases break open shells when Homebrew upgrades fish)
 
 ## References / Upstream Sources
 
