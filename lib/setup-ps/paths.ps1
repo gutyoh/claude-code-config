@@ -72,3 +72,36 @@ function Get-ClaudeConfigDirRef {
     }
     return $dir
 }
+
+function Test-ClaudeAccountHome {
+    <#
+    .SYNOPSIS
+    Whether a directory is an account home of claude-as: named after an email,
+    or linking what it shares to ~/.claude. Port of is_account_home from
+    lib/setup/filesystem.sh.
+    #>
+    param(
+        [string]$ConfigDir,
+        [string]$HomeDir = $HOME
+    )
+
+    if (-not $ConfigDir) { return $false }
+    $shared = $env:CLAUDE_AS_SHARED
+    if (-not $shared) { $shared = Join-Path $HomeDir ".claude" }
+    if (-not (Test-Path -LiteralPath $shared -PathType Container)) { return $false }
+
+    $comparison = [System.StringComparison]::Ordinal
+    if (Test-WindowsHost) { $comparison = [System.StringComparison]::OrdinalIgnoreCase }
+
+    $sharedNorm = ($shared -replace '\\', '/').TrimEnd('/')
+    $dirNorm = ($ConfigDir -replace '\\', '/').TrimEnd('/')
+    if ([string]::Equals($dirNorm, $sharedNorm, $comparison)) { return $false }
+    if (($dirNorm -split '/')[-1] -like ".claude-*@*") { return $true }
+    if (-not (Test-Path -LiteralPath $ConfigDir -PathType Container)) { return $false }
+    foreach ($entry in @(Get-ChildItem -LiteralPath $ConfigDir -Force -ErrorAction SilentlyContinue)) {
+        if (-not $entry.LinkType) { continue }
+        $target = ([string]@($entry.Target)[0] -replace '\\', '/').TrimEnd('/')
+        if ([string]::Equals($target, "${sharedNorm}/$($entry.Name)", $comparison)) { return $true }
+    }
+    return $false
+}

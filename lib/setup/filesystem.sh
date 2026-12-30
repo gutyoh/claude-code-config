@@ -52,6 +52,21 @@ _timestamped_backup() {
     printf '%s' "$(basename "${backup}")"
 }
 
+# Whether <dir> is an account home of claude-as: named after an email, or
+# linking what it shares to ~/.claude. A separate profile is neither.
+is_account_home() {
+    local dir="$1" shared="${CLAUDE_AS_SHARED:-${HOME}/.claude}" entry
+    while [[ "${dir}" == */ && "${dir}" != "/" ]]; do dir="${dir%/}"; done
+    while [[ "${shared}" == */ && "${shared}" != "/" ]]; do shared="${shared%/}"; done
+    [[ "${dir}" != "${shared}" && -d "${shared}" ]] || return 1
+    [[ "${dir##*/}" != .claude-*@* ]] || return 0
+    [[ -d "${dir}" ]] || return 1
+    for entry in "${dir}"/*; do
+        [[ -L "${entry}" && "$(readlink "${entry}")" == "${shared}/${entry##*/}" ]] && return 0
+    done
+    return 1
+}
+
 # Convert a legacy whole-directory symlink into a real directory, rescuing any
 # foreign files that were written into the repo through it.
 _migrate_directory_symlink() {

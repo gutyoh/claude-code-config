@@ -150,6 +150,14 @@ source "${_SETUP_DIR}/lib/setup/menu.sh"
 main() {
     parse_arguments "$@"
 
+    # Installed there, its links to ~/.claude become copies, and the settings
+    # every account shares then run this one's hooks.
+    if is_account_home "${CLAUDE_DIR}"; then
+        echo "Error: CLAUDE_CONFIG_DIR is ${CLAUDE_DIR_REF}, an account home that shares ~/.claude." >&2
+        echo "Install into ~/.claude, which every account uses: env -u CLAUDE_CONFIG_DIR ./setup.sh" >&2
+        exit 2
+    fi
+
     echo "Claude Code Config Setup"
     echo "========================"
     echo "Repo location: ${REPO_DIR}"

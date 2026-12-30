@@ -290,6 +290,14 @@ if ($Help) {
 # Main
 # ============================================================================
 
+# Installed there, its links to ~/.claude become copies, and the settings every
+# account shares then run this one's hooks.
+if (Test-ClaudeAccountHome $script:ClaudeDir) {
+    Write-Status "Error: CLAUDE_CONFIG_DIR is $($script:ClaudeDirRef), an account home that shares ~/.claude." -Color Red
+    Write-Status "Install into ~/.claude, which every account uses: Remove-Item Env:CLAUDE_CONFIG_DIR, then run setup.ps1 again"
+    exit 2
+}
+
 Write-Status "Claude Code Config Setup" -Color Cyan
 Write-Status "========================" -Color Cyan
 Write-Status "Repo location: $($script:RepoDir)"

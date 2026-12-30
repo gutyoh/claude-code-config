@@ -31,13 +31,16 @@
 #                                     the args resume a session, so Remote
 #                                     Control shows the session's own name
 #   claude-as --host-alias            the machine's short name in session names
+#   claude-as --inherited             warn when CLAUDE_CONFIG_DIR, as set here, makes
+#                                     a plain claude run in a home --check would fail
 #   claude-as --move <email> [opts]   every Claude session in this machine's herdr
 #                                     continues as that account (see --move below)
 #   claude-as --add <email> [args]    sign an account in; its home is named after it
 #                                     once the login is known to be that email
 #   claude-as --tidy [--dry-run]      one home per account, named after it: archives
 #                                     signed-out and duplicate homes, renames the rest
-#   claude-as --check                 every home: login, name, links, shared history
+#   claude-as --check                 every home: login, name, links, shared history;
+#                                     and a CLAUDE_CONFIG_DIR that every shell gets
 #   claude-as --relink                link shared items a home is missing, and
 #                                     record Code Mode's answer where it is on
 #
@@ -106,7 +109,7 @@ OVERRIDES="ANTHROPIC_AUTH_TOKEN ANTHROPIC_PROFILE CLAUDE_CODE_USE_BEDROCK
 CLAUDE_CODE_USE_VERTEX CLAUDE_CODE_USE_FOUNDRY"
 
 shared=${CLAUDE_AS_SHARED:-${HOME}/.claude}
-shared=${shared%/}
+while [[ ${shared} == */ && ${shared} != / ]]; do shared=${shared%/}; done
 ledger="${XDG_STATE_HOME:-${HOME}/.local/state}/claude-as/sessions"
 claude_bin=${CLAUDE_AS_CLAUDE:-claude}
 
@@ -1116,6 +1119,77 @@ misnamed() {
     [[ ${base} != "$(lower "${email}")" && ${base} != "$(lower "${email}")"-* ]]
 }
 
+# The shared items <home> does not link, one per line.
+unlinked() {
+    local name
+    [[ $1 != "${shared}" ]] || return 0
+    for name in ${CLAUDE_AS_SHARE:-${SHARE}}; do
+        [[ -e ${shared}/${name} ]] || continue
+        [[ -L $1/${name} && $(readlink "$1/${name}") == "${shared}/${name}" ]] || printf '%s\n' "${name}"
+    done
+}
+
+# --inherited: what the claude shell functions ask when CLAUDE_CONFIG_DIR is
+# set. It wins, as Claude Code documents, but one left behind in the
+# environment runs an account nobody chose. Only a home claude-as named is
+# judged: ~/.claude-work may be kept apart on purpose.
+inherited() {
+    local home=${CLAUDE_CONFIG_DIR:-} missing why="" who=""
+    while [[ ${home} == */ && ${home} != / ]]; do home=${home%/}; done
+    [[ -n ${home} && -f $(account_file "${home}") && ${home} != "${shared}" ]] && ! chosen_name "${home}" || return 0
+    ! misnamed "${home}" || why="not the account its name says"
+    missing=$(unlinked "${home}")
+    [[ -z ${missing} ]] || why+="${why:+, and }without the shared $(head -n 1 <<<"${missing}")$(more_than_one "${missing}")"
+    [[ -n ${why} ]] || return 0
+    who=$(name_of "${home}")
+    printf 'claude: warning: CLAUDE_CONFIG_DIR is set, so this runs %sin %s, %s; claude-as --check says how to fix it\n' \
+        "${who:+as ${who} }" "$(short "${home}")" "${why}" >&2
+}
+
+# " and 12 more" for a list of 13 lines, nothing for one line.
+more_than_one() {
+    local n
+    n=$(($(wc -l <<<"$1") - 1))
+    ((n == 0)) || printf ' and %s more' "${n}"
+}
+
+# fish's universal CLAUDE_CONFIG_DIR, read from the file fish keeps it in:
+# asking fish would run the person's config, and --no-config hides it.
+fish_universal_dir() {
+    local value
+    value=$(sed -n 's/^SETUVAR \(--[a-z-]* \)*CLAUDE_CONFIG_DIR://p' \
+        "${XDG_CONFIG_HOME:-${HOME}/.config}/fish/fish_variables" 2>/dev/null | tail -n 1) || return 0
+    # fish separates list elements with \x1e and writes most punctuation as \xNN.
+    value=${value%%\\x1e*}
+    [[ -n ${value} ]] || return 0
+    printf '%b\n' "${value}"
+}
+
+# Says where a CLAUDE_CONFIG_DIR that outlives this shell is kept, and how to
+# remove it; status is the number of failures. A session claude-as started has
+# the variable too, so one that is only in this environment is a note.
+check_environment() {
+    local dir found=0
+    dir=$(fish_universal_dir)
+    if [[ -n ${dir} ]]; then
+        printf 'FAIL  fish sets CLAUDE_CONFIG_DIR=%s in every shell, so a plain claude always runs there: set -eU CLAUDE_CONFIG_DIR\n' "$(short "${dir}")"
+        found=$((found + 1))
+    fi
+    if [[ $(uname -s) == Darwin ]]; then
+        dir=$(launchctl getenv CLAUDE_CONFIG_DIR 2>/dev/null || true)
+        if [[ -n ${dir} ]]; then
+            printf 'FAIL  launchd sets CLAUDE_CONFIG_DIR=%s in every app, so a plain claude always runs there: launchctl unsetenv CLAUDE_CONFIG_DIR\n' "$(short "${dir}")"
+            found=$((found + 1))
+        fi
+    fi
+    if ((found)); then
+        printf 'note  programs already running keep it until they restart, herdr and the shells it opens included\n'
+    elif [[ -n ${CLAUDE_CONFIG_DIR:-} ]]; then
+        printf 'note  CLAUDE_CONFIG_DIR=%s is set here, so a plain claude started from here runs there\n' "$(short "${CLAUDE_CONFIG_DIR}")"
+    fi
+    return "${found}"
+}
+
 # The record of which home each session ran in follows a home that moved.
 retarget_ledger() {
     [[ -r ${ledger} ]] || return 0
@@ -1356,7 +1430,9 @@ canary_gone() {
 }
 
 check() {
-    local problems=0 home email org plan uuid status out name src dst managed version kept="" want
+    local problems=0 env_problems=0 home email org plan uuid status out name managed version kept="" want
+    check_environment || env_problems=$?
+    problems=$((problems + env_problems))
     canary
     # Claude Code gives each home its own Keychain entry from 2.1.144 on.
     if [[ $(uname -s) == Darwin ]]; then
@@ -1413,17 +1489,14 @@ check() {
                 printf '  note  sessions started from this shell start in Code Mode, without Remote Control: CLAUDE_CODE_EXPERIMENTAL_CODE_MODE is set here (a session started while settings turned it on passes it down)\n'
             fi
         fi
-        if [[ ${home} != "${shared}" ]]; then
-            for name in ${CLAUDE_AS_SHARE:-${SHARE}}; do
-                src="${shared}/${name}"
-                dst="${home}/${name}"
-                [[ -e ${src} ]] || continue
-                if ! [[ -L ${dst} && $(readlink "${dst}") == "${src}" ]]; then
-                    printf '  FAIL  %s is not linked to %s (claude-as --relink)\n' "${name}" "$(short "${src}")"
-                    problems=$((problems + 1))
-                fi
-            done
-        fi
+        while IFS= read -r name; do
+            if [[ -e ${home}/${name} || -L ${home}/${name} ]]; then
+                printf '  FAIL  %s is the home'"'"'s own, not a link to %s: move it away, then claude-as --relink\n' "${name}" "$(short "${shared}/${name}")"
+            else
+                printf '  FAIL  %s is not linked to %s (claude-as --relink)\n' "${name}" "$(short "${shared}/${name}")"
+            fi
+            problems=$((problems + 1))
+        done < <(unlinked "${home}")
         out=$(cd / && in_home "${home}" -p --resume "${CANARY_ID}" </dev/null 2>&1 || true)
         if [[ ${out} == *"No conversation found"* ]]; then
             printf '  FAIL  cannot see the shared session history\n'
@@ -1831,6 +1904,7 @@ case ${1:-} in
     --host-alias)
         host_alias "${CLAUDE_CONFIG_DIR:-${shared}}"
         ;;
+    --inherited) inherited ;;
     --moved)
         shift
         home=${CLAUDE_CONFIG_DIR:-}
