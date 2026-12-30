@@ -6,8 +6,12 @@ function __claude_as_home --description 'The home a resumed session runs in'
     # CLAUDE_CONFIG_DIR already set. A claude function routes with:
     #   set -l home (__claude_as_home $argv)
     #   test -n "$home"; and set -lx CLAUDE_CONFIG_DIR $home
-    set -q CLAUDE_CONFIG_DIR; and return 0
     command -q claude-as; or return 0
+    if test -n "$CLAUDE_CONFIG_DIR"
+        # It wins, but one left in the environment says so.
+        command claude-as --inherited
+        return 0
+    end
     set -l home (command claude-as --where $argv 2>/dev/null)
     or begin
         printf 'claude: claude-as --where failed; running as the default account\n' >&2

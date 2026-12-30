@@ -684,7 +684,10 @@ configure_claude_shortcuts() {
 # variables out of the caller's shell.
 claude() (
   unset CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG
-  if [ -z "${CLAUDE_CONFIG_DIR:-}" ] && command -v claude-as >/dev/null 2>&1; then
+  if [ -n "${CLAUDE_CONFIG_DIR:-}" ]; then
+    # It wins, but one left in the environment says so (claude-as --inherited).
+    ! command -v claude-as >/dev/null 2>&1 || claude-as --inherited || :
+  elif command -v claude-as >/dev/null 2>&1; then
     CLAUDE_CONFIG_DIR=$(claude-as --where "$@" 2>/dev/null) || {
       printf 'claude: claude-as --where failed; running as the default account\n' >&2
       CLAUDE_CONFIG_DIR=
@@ -858,8 +861,12 @@ function __claude_as_home --description 'The home a resumed session runs in'
     # CLAUDE_CONFIG_DIR already set. A claude function routes with:
     #   set -l home (__claude_as_home $argv)
     #   test -n "$home"; and set -lx CLAUDE_CONFIG_DIR $home
-    set -q CLAUDE_CONFIG_DIR; and return 0
     command -q claude-as; or return 0
+    if test -n "$CLAUDE_CONFIG_DIR"
+        # It wins, but one left in the environment says so.
+        command claude-as --inherited
+        return 0
+    end
     set -l home (command claude-as --where $argv 2>/dev/null)
     or begin
         printf 'claude: claude-as --where failed; running as the default account\n' >&2

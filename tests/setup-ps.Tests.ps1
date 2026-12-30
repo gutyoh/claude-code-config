@@ -1994,6 +1994,52 @@ Describe "setup.ps1 -Help" {
     }
 }
 
+Describe "Test-ClaudeAccountHome" {
+    BeforeAll {
+        $script:SavedShared = $env:CLAUDE_AS_SHARED
+        Remove-Item Env:CLAUDE_AS_SHARED -ErrorAction SilentlyContinue
+        $script:AccountsRoot = Join-Path $TestDrive "accounts"
+        foreach ($name in @(".claude/hooks", ".claude-me@x.example", ".claude-work/hooks")) {
+            New-Item -ItemType Directory -Path (Join-Path $script:AccountsRoot $name) -Force | Out-Null
+        }
+    }
+    AfterAll {
+        if ($script:SavedShared) { $env:CLAUDE_AS_SHARED = $script:SavedShared }
+    }
+
+    It "knows a home named after an email" {
+        Test-ClaudeAccountHome (Join-Path $script:AccountsRoot ".claude-me@x.example") $script:AccountsRoot | Should -BeTrue
+    }
+
+    It "knows a home that links to ~/.claude" {
+        $linked = Join-Path $script:AccountsRoot ".claude-linked"
+        New-Item -ItemType Directory -Path $linked | Out-Null
+        $null = Add-ManagedEntry -Source (Join-Path $script:AccountsRoot ".claude/hooks") -Target (Join-Path $linked "hooks")
+        Test-ClaudeAccountHome $linked $script:AccountsRoot | Should -BeTrue
+    }
+
+    It "respects CLAUDE_AS_SHARED with trailing slashes" {
+        $customShared = Join-Path $script:AccountsRoot "custom shared"
+        $customAcct = Join-Path $script:AccountsRoot ".claude-custom"
+        New-Item -ItemType Directory -Path (Join-Path $customShared "hooks") -Force | Out-Null
+        New-Item -ItemType Directory -Path $customAcct -Force | Out-Null
+        $null = Add-ManagedEntry -Source (Join-Path $customShared "hooks") -Target (Join-Path $customAcct "hooks")
+        $env:CLAUDE_AS_SHARED = "${customShared}/"
+        try {
+            Test-ClaudeAccountHome $customAcct $script:AccountsRoot | Should -BeTrue
+            Test-ClaudeAccountHome $customShared $script:AccountsRoot | Should -BeFalse
+        }
+        finally {
+            Remove-Item Env:CLAUDE_AS_SHARED -ErrorAction SilentlyContinue
+        }
+    }
+
+    It "leaves ~/.claude and a separate profile alone" {
+        Test-ClaudeAccountHome (Join-Path $script:AccountsRoot ".claude") $script:AccountsRoot | Should -BeFalse
+        Test-ClaudeAccountHome (Join-Path $script:AccountsRoot ".claude-work") $script:AccountsRoot | Should -BeFalse
+    }
+}
+
 Describe "setup.ps1 exists" {
     It "entry point script exists" {
         Test-Path (Join-Path $repoRoot "setup.ps1") | Should -BeTrue

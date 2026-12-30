@@ -316,3 +316,19 @@ stub_proxy() {
         false
     }
 }
+
+# bats test_tags=integration,portability
+@test "claude asks claude-as about an inherited CLAUDE_CONFIG_DIR, and runs there all the same" {
+    stub_bin claude 'printf "claude:dir=%s:%s\n" "${CLAUDE_CONFIG_DIR-unset}" "$*"'
+    stub_bin claude-as '[ "$1" = --inherited ] && { echo "warned about $CLAUDE_CONFIG_DIR" >&2; exit 1; }; exit 0'
+    local p
+    while read -r p; do
+        [[ -n "$p" ]] || continue
+        CLAUDE_CONFIG_DIR=/mine run --separate-stderr "$p" -c ". '$PROFILE'; claude hi"
+        [ "$status" -eq 0 ] || { echo "$p: $status"; false; }
+        [ "$output" = "claude:dir=/mine:--dangerously-skip-permissions hi" ] || { echo "$p: $output"; false; }
+        [ "$stderr" = "warned about /mine" ] || { echo "$p: $stderr"; false; }
+        run --separate-stderr "$p" -c ". '$PROFILE'; claude hi"
+        [ -z "$stderr" ] || { echo "$p: $stderr"; false; }
+    done < <(available_shells)
+}

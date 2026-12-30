@@ -280,6 +280,31 @@ shared history and asks each home to find it, so a Claude Code release that
 stops reading linked history shows up as a failure. The probes run outside the
 herdr pane `--check` runs in, so the pane keeps its own session.
 
+### Plain `claude` runs the wrong account
+
+A `CLAUDE_CONFIG_DIR` kept where every shell reads it (`set -Ux` in fish,
+`launchctl setenv` on macOS) sends every plain `claude` to that home, whatever
+account it holds. Claude Code gives the variable priority, so the `claude`
+functions for bash, zsh, POSIX shells and fish still run there, and warn first
+when the home is misnamed or lacks the shared settings. `claude-as --check` finds
+the variable and prints the command that removes it:
+
+```bash
+claude-as --check                # FAIL  fish sets CLAUDE_CONFIG_DIR=... in every shell
+set -eU CLAUDE_CONFIG_DIR        # in fish
+```
+
+Then restart what was already running, herdr included: a program keeps the
+environment it started with. To choose a home for one command, set the variable
+for that command alone, or name the account: `claude-as you@example.com`.
+
+A home that ran that way may hold a `settings.json` or `projects/` of its own,
+which `--relink` never replaces. Once no session uses the home, move them out of
+it, run `--relink`, and keep what you moved until you have what you need from it.
+
+`setup.sh` and `setup.ps1` refuse to install into an account home: its links
+would become copies, and the shared settings would run that home's hooks.
+
 ## Notes
 
 - Remote Control, claude.ai connectors and usage limits belong to each account.

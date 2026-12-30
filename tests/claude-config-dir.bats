@@ -145,3 +145,44 @@ settings_commands() {
 
     [ "$(jq -r '.statusLine.command' "${HOME}/.claude/settings.json")" = "~/.claude/scripts/statusline.sh" ]
 }
+
+# An account home of claude-as: ~/.claude's items, linked.
+account_home() {
+    mkdir -p "${HOME}/.claude/hooks" "$1"
+    echo '{"statusLine": {"type": "command", "command": "mine"}}' >"${HOME}/.claude/settings.json"
+    ln -s "${HOME}/.claude/hooks" "$1/hooks"
+    ln -s "${HOME}/.claude/settings.json" "$1/settings.json"
+}
+
+# bats test_tags=smoke
+@test "install refuses an account home and changes neither it nor ~/.claude" {
+    local name before
+    for name in .claude-me@x.example .claude-linked; do
+        account_home "${HOME}/${name}"
+        before=$(cd "$HOME" && find . -exec ls -ld {} + && cat .claude/settings.json)
+        CLAUDE_CONFIG_DIR="${HOME}/${name}" run "$SETUP" -y --no-mcp --no-opencode
+        [ "$status" -eq 2 ] || { echo "${name}: ${status} ${output}"; false; }
+        [[ "$output" == *"env -u CLAUDE_CONFIG_DIR ./setup.sh"* ]]
+        [ "$before" = "$(cd "$HOME" && find . -exec ls -ld {} + && cat .claude/settings.json)" ]
+    done
+}
+
+@test "an account home is known by its email or its links to ~/.claude, a separate profile is not" {
+    source "$SETUP"
+    mkdir -p "${HOME}/.claude-me@x.example"
+    # There is no ~/.claude to share yet.
+    ! is_account_home "${HOME}/.claude-me@x.example" || false
+    account_home "${HOME}/.claude-linked"
+    is_account_home "${HOME}/.claude-me@x.example"
+    is_account_home "${HOME}/.claude-linked"
+    # Custom CLAUDE_AS_SHARED with spaces and trailing slashes.
+    local spaced="${BATS_TEST_TMPDIR}/my home"
+    mkdir -p "${spaced}/.claude-shared/hooks" "${spaced}/.claude-acct"
+    ln -s "${spaced}/.claude-shared/hooks" "${spaced}/.claude-acct/hooks"
+    CLAUDE_AS_SHARED="${spaced}/.claude-shared//" is_account_home "${spaced}/.claude-acct//"
+    ! CLAUDE_AS_SHARED="${spaced}/.claude-shared//" is_account_home "${spaced}/.claude-shared//" || false
+    mkdir -p "${HOME}/.claude-work"
+    ln -s "${REPO_ROOT}/.claude/hooks" "${HOME}/.claude-work/hooks"
+    ! is_account_home "${HOME}/.claude-work" || false
+    ! is_account_home "${HOME}/.claude" || false
+}

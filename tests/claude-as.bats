@@ -27,6 +27,7 @@ setup() {
     echo 'shared prompt' >"${HOME}/.claude/history.jsonl"
     stub_claude
     stub_ps
+    stub_bin launchctl '[ "$*" = "getenv CLAUDE_CONFIG_DIR" ] && echo "${STUB_LAUNCHD:-}"; exit 0'
 }
 
 # ps: one process per home in STUB_LIVE (colon-separated) runs with it as its
@@ -512,7 +513,7 @@ EOF
     run "$SCRIPT" --check
     [ "$status" -eq 1 ]
     [[ ${output} == *"FAIL  cannot see the shared session history"* ]]
-    [[ ${output} == *"FAIL  projects is not linked"* ]]
+    [[ ${output} == *"FAIL  projects is the home's own"* ]]
     [[ ${output} == *"FAIL  not signed in"* ]]
     [[ ${output} == *"3 problem(s)"* ]]
 }
@@ -2559,4 +2560,142 @@ filler() { head -c "$1" /dev/zero | tr '\0' 'x' | fold -w 1000 && echo; }
     [ "$status" -eq 0 ]
     [[ ${output} == *"note  sessions started from this shell start in Code Mode, without Remote Control: CLAUDE_CODE_EXPERIMENTAL_CODE_MODE is set here (a session started while settings turned it on passes it down)"* ]]
     [[ ${output} != *"setup.sh --no-code-mode"* ]]
+}
+
+# --- A CLAUDE_CONFIG_DIR left in the environment ---
+
+# fish_universal <line>: the file fish keeps its universal variables in.
+fish_universal() {
+    mkdir -p "${XDG_CONFIG_HOME}/fish"
+    printf '# This file contains fish universal variable definitions.\n# VERSION: 3.0\n%s\n' "$1" \
+        >"${XDG_CONFIG_HOME}/fish/fish_variables"
+}
+
+# An account home as --add makes it: named after its email, everything linked.
+work_and_home() {
+    account "${HOME}/.claude" me@work.example claude_team Acme
+    linked_home "${HOME}/.claude-me@home.example" me@home.example claude_max Personal
+}
+
+@test "--check fails a fish universal CLAUDE_CONFIG_DIR, decoded, with the command that removes it" {
+    work_and_home
+    local flags
+    for flags in '--export ' '' '--export --path '; do
+        fish_universal "SETUVAR ${flags}CLAUDE_CONFIG_DIR:${HOME}/\\x2eclaude\\x2dme\\x40home\\x2eexample"
+        run "$SCRIPT" --check
+        [ "$status" -eq 1 ]
+        [[ ${output} == *"FAIL  fish sets CLAUDE_CONFIG_DIR=~/.claude-me@home.example in every shell"*": set -eU CLAUDE_CONFIG_DIR"* ]] || { echo "${flags}: ${output}"; false; }
+        [[ ${output} == *"claude-as: 1 problem(s)"* ]] || { echo "${output}"; false; }
+    done
+    # Spaces (\x20) and list separators (\x1e) decode cleanly on bash 3.2 too.
+    fish_universal "SETUVAR --export CLAUDE_CONFIG_DIR:/tmp/my\\x20home/\\x2eclaude\\x2dme\\x40home\\x2eexample\\x1e/other"
+    run "$SCRIPT" --check
+    [ "$status" -eq 1 ]
+    [[ ${output} == *"FAIL  fish sets CLAUDE_CONFIG_DIR=/tmp/my home/.claude-me@home.example in every shell"* ]] || { echo "${output}"; false; }
+}
+
+@test "the command --check prints removes fish's variable" {
+    require_cmd fish
+    work_and_home
+    env -u CLAUDE_CONFIG_DIR fish -c 'set -Ux CLAUDE_CONFIG_DIR ~/.claude-me@home.example'
+    run "$SCRIPT" --check
+    [ "$status" -eq 1 ]
+    [[ ${output} == *"CLAUDE_CONFIG_DIR=~/.claude-me@home.example in every shell"* ]] || { echo "${output}"; false; }
+    env -u CLAUDE_CONFIG_DIR fish -c 'set -eU CLAUDE_CONFIG_DIR'
+    run "$SCRIPT" --check
+    [ "$status" -eq 0 ] || { echo "${output}"; false; }
+}
+
+@test "--check passes over fish variables that are not CLAUDE_CONFIG_DIR" {
+    work_and_home
+    fish_universal $'SETUVAR --export MY_CLAUDE_CONFIG_DIR:/x\nSETUVAR note:CLAUDE_CONFIG_DIR\\x3a/x\nSETUVAR other:CLAUDE_CONFIG_DIR:/x'
+    run "$SCRIPT" --check
+    [ "$status" -eq 0 ] || { echo "${output}"; false; }
+    [[ ${output} != *CLAUDE_CONFIG_DIR* ]]
+}
+
+@test "--check fails a CLAUDE_CONFIG_DIR launchd gives every app, on macOS only" {
+    work_and_home
+    export STUB_LAUNCHD="${HOME}/.claude-me@home.example"
+    stub_bin uname 'echo Linux'
+    run "$SCRIPT" --check
+    [ "$status" -eq 0 ] || { echo "${output}"; false; }
+    stub_security
+    run "$SCRIPT" --check
+    [ "$status" -eq 1 ]
+    [[ ${output} == *"FAIL  launchd sets CLAUDE_CONFIG_DIR=~/.claude-me@home.example"*"launchctl unsetenv CLAUDE_CONFIG_DIR"* ]] || { echo "${output}"; false; }
+    # Both fish and launchd set count as 2 problems.
+    fish_universal "SETUVAR --export CLAUDE_CONFIG_DIR:${HOME}/\\x2eclaude\\x2dme\\x40home\\x2eexample"
+    run "$SCRIPT" --check
+    [ "$status" -eq 1 ]
+    [[ ${output} == *"claude-as: 2 problem(s)"* ]] || { echo "${output}"; false; }
+}
+
+@test "--check only notes a CLAUDE_CONFIG_DIR of this environment, as in a session claude-as started" {
+    work_and_home
+    CLAUDE_CONFIG_DIR="${HOME}/.claude-me@home.example" run "$SCRIPT" --check
+    [ "$status" -eq 0 ] || { echo "${output}"; false; }
+    [[ ${output} == *"note  CLAUDE_CONFIG_DIR=~/.claude-me@home.example is set here"* ]]
+}
+
+@test "--check tells an item the home has of its own from one that is only missing" {
+    work_and_home
+    local home="${HOME}/.claude-me@home.example"
+    rm "${home}/settings.json" "${home}/skills"
+    echo '{}' >"${home}/settings.json"
+    run "$SCRIPT" --check
+    [ "$status" -eq 1 ]
+    [[ ${output} == *"FAIL  settings.json is the home's own"*"move it away, then claude-as --relink"* ]]
+    [[ ${output} == *"FAIL  skills is not linked to ~/.claude/skills (claude-as --relink)"* ]]
+}
+
+# inherited_in <home>: --inherited with its streams apart.
+inherited_in() { CLAUDE_CONFIG_DIR=$1 run --separate-stderr "$SCRIPT" --inherited; }
+
+@test "--inherited names the account a misnamed home runs as, on stderr alone" {
+    work_and_home
+    local home="${HOME}/.claude-me@work.example-2"
+    linked_home "${home}" other@x.example
+    inherited_in "${home}/"
+    [ "$status" -eq 0 ]
+    [ -z "${output}" ]
+    [[ ${stderr} == *"runs as other@x.example in ~/.claude-me@work.example-2, not the account its name says; claude-as --check"* ]] || { echo "${stderr}"; false; }
+}
+
+@test "--inherited counts the shared items a home lacks" {
+    work_and_home
+    local home="${HOME}/.claude-me@home.example"
+    rm "${home}/hooks"
+    inherited_in "${home}"
+    [[ ${stderr} == *"in ~/.claude-me@home.example, without the shared hooks; claude-as"* ]] || { echo "${stderr}"; false; }
+    rm "${home}/skills" "${home}/settings.json"
+    inherited_in "${home}"
+    [[ ${stderr} == *"without the shared settings.json and 2 more; claude-as"* ]] || { echo "${stderr}"; false; }
+}
+
+@test "--inherited says nothing of a healthy home, a separate profile, or no home at all" {
+    work_and_home
+    account "${HOME}/.claude-work" apart@x.example
+    local dir
+    for dir in "" "${HOME}/.claude" "${HOME}/.claude-me@home.example" "${HOME}/.claude-me@home.example///" "${HOME}/.claude-work" /nonexistent; do
+        inherited_in "${dir}"
+        [ "$status" -eq 0 ]
+        [ -z "${output}${stderr}" ] || { echo "'${dir}': ${output}${stderr}"; false; }
+    done
+    run --separate-stderr "$SCRIPT" --inherited
+    [ "$status" -eq 0 ]
+    [ -z "${output}${stderr}" ]
+}
+
+@test "--inherited handles a signed-out email home and paths with spaces cleanly" {
+    local spaced="${BATS_TEST_TMPDIR}/my home"
+    mkdir -p "${spaced}/.claude/hooks" "${spaced}/.claude-me@x.example"
+    echo '{}' >"${spaced}/.claude/settings.json"
+    echo '{"hasCompletedOnboarding": true}' >"${spaced}/.claude-me@x.example/.claude.json"
+    HOME="${spaced}" CLAUDE_AS_SHARED="${spaced}/.claude//" CLAUDE_CONFIG_DIR="${spaced}/.claude-me@x.example//" \
+        run --separate-stderr "$SCRIPT" --inherited
+    [ "$status" -eq 0 ]
+    [ -z "${output}" ]
+    [[ ${stderr} == *"runs in ~/.claude-me@x.example, without the shared "* ]] || { echo "${stderr}"; false; }
+    [[ ${stderr} != *"runs as  in"* ]] || { echo "${stderr}"; false; }
 }

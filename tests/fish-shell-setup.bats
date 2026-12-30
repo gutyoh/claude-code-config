@@ -542,3 +542,26 @@ FISH
     local pf="$(fish_config_dir)/conf.d/00-claude-code-config-path.fish"
     [ "$(grep -c '^fish_add_path ' "$pf")" -eq 1 ]
 }
+
+# bats test_tags=integration,fish
+@test "generated fish claude function asks about an inherited CLAUDE_CONFIG_DIR, and routes past an empty one" {
+    require_cmd fish
+    run bash -c "
+        REPO_DIR='$REPO_DIR'
+        CLAUDE_CONFIG_SHELL="$FISH_SHELL"
+        source '$SETTINGS_SH'
+        configure_proxy_path
+    "
+    [ "$status" -eq 0 ]
+    stub_bin claude 'printf "claude:dir=%s:%s\n" "${CLAUDE_CONFIG_DIR-unset}" "$*"'
+    stub_bin claude-as 'case $1 in --inherited) echo "warned about $CLAUDE_CONFIG_DIR" >&2 ;; --where) echo /h/.claude-b ;; --moved) exit 1 ;; esac; exit 0'
+    local load="set -gx PATH '${STUB_DIR}' \$PATH; for f in '$(fish_config_dir)'/functions/*.fish; source \$f; end"
+
+    CLAUDE_CONFIG_DIR=/mine run --separate-stderr fish --no-config -c "$load; claude --resume known"
+    [ "$output" = "claude:dir=/mine:--dangerously-skip-permissions --resume known" ] || { echo "$output"; false; }
+    [ "$stderr" = "warned about /mine" ] || { echo "$stderr"; false; }
+
+    CLAUDE_CONFIG_DIR="" run --separate-stderr fish --no-config -c "$load; claude --resume known"
+    [ "$output" = "claude:dir=/h/.claude-b:--dangerously-skip-permissions --resume known" ] || { echo "$output"; false; }
+    [[ "$stderr" != *warned* ]]
+}
